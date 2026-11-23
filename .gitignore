@@ -1,0 +1,22 @@
+# Local metadata
+.DS_Store
+
+# Android artifacts and signing material
+*.aab
+*.apks
+*.jks
+*.keystore
+config.ini
+FairGuard*.jar
+bundletool-all-*.jar
+modules/
+
+# Flutter build and generated files
+aabTools/build/
+aabTools/dist/
+aabTools/.dart_tool/
+aabTools/.flutter-plugins
+aabTools/.flutter-plugins-dependencies
+aabTools/.packages
+aabTools/.pub-cache/
+aabTools/coverage/
