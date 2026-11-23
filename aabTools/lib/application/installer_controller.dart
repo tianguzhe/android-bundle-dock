@@ -292,6 +292,9 @@ class InstallerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<SigningConfig?> loadSigningConfigForKeystore(String path) =>
+      _settingsService.loadSigningConfigForKeystore(path);
+
   Future<void> setSigningMode(SigningMode mode) async {
     final config = signingConfig;
     await _settingsService.saveSigningMode(mode);

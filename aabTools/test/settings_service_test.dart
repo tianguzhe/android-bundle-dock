@@ -59,4 +59,37 @@ void main() {
     expect(loaded.signingConfig.password, 'keystore-password');
     expect(loaded.signingConfig.keyPassword, 'key-password');
   });
+
+  test('stores and restores multiple signing profiles by keystore fingerprint',
+      () async {
+    final firstFile = File.fromUri(directory.uri.resolve('first.jks'))
+      ..writeAsStringSync('first keystore');
+    final secondFile = File.fromUri(directory.uri.resolve('second.jks'))
+      ..writeAsStringSync('second keystore');
+    await service.saveSigningConfig(SigningConfig(
+      keystorePath: firstFile.path,
+      alias: 'first-alias',
+      password: 'first-password',
+      keyPassword: 'first-key-password',
+    ));
+    await service.saveSigningConfig(SigningConfig(
+      keystorePath: secondFile.path,
+      alias: 'second-alias',
+      password: 'second-password',
+      keyPassword: 'second-key-password',
+    ));
+
+    final first = await service.loadSigningConfigForKeystore(firstFile.path);
+    final second = await service.loadSigningConfigForKeystore(secondFile.path);
+    final missing = await service.loadSigningConfigForKeystore(
+        File.fromUri(directory.uri.resolve('missing.jks')).path);
+
+    expect(first?.alias, 'first-alias');
+    expect(first?.password, 'first-password');
+    expect(first?.effectiveKeyPassword, 'first-key-password');
+    expect(second?.alias, 'second-alias');
+    expect(second?.password, 'second-password');
+    expect(second?.effectiveKeyPassword, 'second-key-password');
+    expect(missing, isNull);
+  });
 }

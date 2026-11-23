@@ -36,6 +36,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isDraggingKeystore = false;
   bool _checkingSigning = false;
   bool _savingSigning = false;
+  bool _showPassword = false;
+  bool _showKeyPassword = false;
 
   @override
   void initState() {
@@ -99,7 +101,14 @@ class _HomeScreenState extends State<HomeScreen> {
       _showMessage('请选择一个可访问的 Keystore 文件。');
       return;
     }
-    setState(() => _keystorePath = path);
+    final saved = await widget.controller.loadSigningConfigForKeystore(path);
+    if (!mounted) return;
+    setState(() {
+      _keystorePath = path;
+      _aliasController.text = saved?.alias ?? '';
+      _passwordController.text = saved?.password ?? '';
+      _keyPasswordController.text = saved?.effectiveKeyPassword ?? '';
+    });
   }
 
   void _showMessage(String text) {
@@ -568,19 +577,42 @@ class _HomeScreenState extends State<HomeScreen> {
             TextField(
               controller: _passwordController,
               enabled: editable,
-              obscureText: true,
+              obscureText: !_showPassword,
               autocorrect: false,
               enableSuggestions: false,
-              decoration: const InputDecoration(labelText: 'Keystore 密码'),
+              decoration: InputDecoration(
+                labelText: 'Keystore 密码',
+                suffixIcon: IconButton(
+                  tooltip: _showPassword ? '隐藏密码' : '显示密码',
+                  onPressed: editable
+                      ? () => setState(() => _showPassword = !_showPassword)
+                      : null,
+                  icon: Icon(_showPassword
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined),
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _keyPasswordController,
               enabled: editable,
-              obscureText: true,
+              obscureText: !_showKeyPassword,
               autocorrect: false,
               enableSuggestions: false,
-              decoration: const InputDecoration(labelText: '别名私钥密码'),
+              decoration: InputDecoration(
+                labelText: '别名私钥密码',
+                suffixIcon: IconButton(
+                  tooltip: _showKeyPassword ? '隐藏密码' : '显示密码',
+                  onPressed: editable
+                      ? () =>
+                          setState(() => _showKeyPassword = !_showKeyPassword)
+                      : null,
+                  icon: Icon(_showKeyPassword
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined),
+                ),
+              ),
             ),
             Align(
               alignment: Alignment.centerRight,

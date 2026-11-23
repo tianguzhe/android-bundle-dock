@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import '../domain/models.dart';
 
 class StoredSettings {
@@ -79,24 +81,69 @@ class SettingsService {
         current['signingMode'] = mode.name;
       });
 
-  Future<void> saveSigningConfig(SigningConfig config) => _update((current) {
-        final password = config.password;
-        final keyPassword = config.effectiveKeyPassword;
-        current
-          ..['signingMode'] = config.mode.name
-          ..['keystorePath'] = config.keystorePath
-          ..['alias'] = config.alias;
-        if (password == null || password.isEmpty) {
-          current.remove('password');
-        } else {
-          current['password'] = password;
-        }
-        if (keyPassword == null || keyPassword.isEmpty) {
-          current.remove('keyPassword');
-        } else {
-          current['keyPassword'] = keyPassword;
-        }
-      });
+  Future<void> saveSigningConfig(SigningConfig config) async {
+    final fingerprint = await _keystoreFingerprint(config.keystorePath);
+    return _update((current) {
+      final password = config.password;
+      final keyPassword = config.effectiveKeyPassword;
+      current
+        ..['signingMode'] = config.mode.name
+        ..['keystorePath'] = config.keystorePath
+        ..['alias'] = config.alias;
+      final path = config.keystorePath?.trim();
+      final profileKey = fingerprint ?? path;
+      if (profileKey != null && profileKey.isNotEmpty) {
+        final profiles = _signingProfiles(current);
+        profiles[profileKey] = {
+          'alias': config.alias,
+          'password': password,
+          'keyPassword': keyPassword,
+        };
+        current['signingConfigs'] = profiles;
+      }
+      if (password == null || password.isEmpty) {
+        current.remove('password');
+      } else {
+        current['password'] = password;
+      }
+      if (keyPassword == null || keyPassword.isEmpty) {
+        current.remove('keyPassword');
+      } else {
+        current['keyPassword'] = keyPassword;
+      }
+    });
+  }
+
+  Future<SigningConfig?> loadSigningConfigForKeystore(String path) async {
+    await _pendingWrite;
+    final values = await _readFileValues();
+    final profiles = _signingProfiles(values);
+    final fingerprint = await _keystoreFingerprint(path);
+    final profile = (fingerprint == null ? null : profiles[fingerprint]) ??
+        profiles[path.trim()];
+    if (profile is! Map) {
+      // Keep configurations written by versions that only supported one
+      // Keystore until the user saves them again in the per-path format.
+      if (_asString(values['keystorePath'])?.trim() != path.trim()) {
+        return null;
+      }
+      return SigningConfig(
+        mode: SigningMode.custom,
+        keystorePath: path,
+        alias: _asString(values['alias']) ?? '',
+        password: _asString(values['password']),
+        keyPassword:
+            _asString(values['keyPassword']) ?? _asString(values['password']),
+      );
+    }
+    return SigningConfig(
+      mode: SigningMode.custom,
+      keystorePath: path,
+      alias: _asString(profile['alias']) ?? '',
+      password: _asString(profile['password']),
+      keyPassword: _asString(profile['keyPassword']),
+    );
+  }
 
   Future<void> _update(FutureOr<void> Function(Map<String, dynamic>) change) {
     final write = _pendingWrite.then((_) async {
@@ -144,6 +191,26 @@ class SettingsService {
   }
 
   String? _asString(Object? value) => value is String ? value : null;
+
+  Future<String?> _keystoreFingerprint(String? path) async {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    final file = File(trimmed);
+    if (!await file.exists()) return null;
+    return sha256.convert(await file.readAsBytes()).toString();
+  }
+
+  Map<String, dynamic> _signingProfiles(Map<String, dynamic> values) {
+    final raw = values['signingConfigs'];
+    if (raw is Map) {
+      return raw.map((key, value) => MapEntry(
+          key.toString(),
+          value is Map
+              ? Map<String, dynamic>.from(value)
+              : <String, dynamic>{}));
+    }
+    return <String, dynamic>{};
+  }
 
   ThemeModeValue _parseTheme(String? value) {
     return switch (value) {
