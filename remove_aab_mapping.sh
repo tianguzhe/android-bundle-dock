@@ -103,7 +103,7 @@ if [ -e "$OUTPUT_FILE" ]; then
 fi
 
 java -jar "$BUNDLETOOL_JAR" build-apks \
-  --bundle="$FairGuard_File" \
+  --bundle="$SIGNED_FILE" \
   --output="$OUTPUT_FILE" \
   --ks="$KEYSTORE_PATH" \
   --ks-pass="pass:$PASSWORD" \
