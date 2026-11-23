@@ -59,12 +59,12 @@ alias-pwd=your_key_password
 ./remove_aab_mapping.sh /path/to/app.aab
 ```
 
-第二个脚本会删除以下 ZIP 条目：
+第二个脚本会先复制输入 AAB，再从临时副本中删除以下 ZIP 条目：
 
 - `META-INF/*`
 - `BUNDLE-METADATA/com.android.tools.build.obfuscation/*`
 
-然后使用 `jarsigner` 生成 `${name}_jarsigner_signed.aab`，再使用 bundletool 生成并安装对应的 `.apks`。
+原始 AAB 不会被修改。脚本随后使用 `jarsigner` 生成 `${name}_jarsigner_signed.aab`，再使用 bundletool 生成并安装对应的 `.apks`。
 
 ## Flutter 桌面应用
 

@@ -70,8 +70,14 @@ if [ ! -f "$BUNDLE_FILE" ]; then
   exit 1
 fi
 
-delete_zip_entry_if_exists "$BUNDLE_FILE" "META-INF/*"
-delete_zip_entry_if_exists "$BUNDLE_FILE" "BUNDLE-METADATA/com.android.tools.build.obfuscation/*"
+# Never modify the user's input AAB in place. This also makes rerunning the
+# script on a previously generated signed AAB safe.
+TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/aab-tools.XXXXXX")
+trap 'rm -rf "$TEMP_DIR"' EXIT INT TERM
+SANITIZED_FILE="$TEMP_DIR/input.aab"
+cp "$BUNDLE_FILE" "$SANITIZED_FILE"
+delete_zip_entry_if_exists "$SANITIZED_FILE" "META-INF/*"
+delete_zip_entry_if_exists "$SANITIZED_FILE" "BUNDLE-METADATA/com.android.tools.build.obfuscation/*"
 
 JARSIGNER=$(command -v jarsigner || true)
 if [ -z "$JARSIGNER" ]; then
@@ -89,7 +95,7 @@ fi
   -storepass "$PASSWORD" \
   -keypass "$ALIAS_PWD" \
   -signedjar "$SIGNED_FILE" \
-  "$BUNDLE_FILE" \
+  "$SANITIZED_FILE" \
   "$ALIAS"
 
 if [ ! -f "$SIGNED_FILE" ]; then
