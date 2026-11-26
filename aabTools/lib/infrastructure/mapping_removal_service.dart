@@ -138,6 +138,7 @@ class MappingRemovalService {
           '-jar',
           paths.bundletool,
           'install-apks',
+          '--adb=${paths.adb}',
           '--apks=${outputApks.path}',
           '--device-id=${device.serial}',
         ],
