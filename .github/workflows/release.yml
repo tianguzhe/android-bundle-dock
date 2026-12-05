@@ -4,44 +4,84 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to rebuild
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verify
-    runs-on: ubuntu-24.04
+  build:
+    name: Build ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Universal
+            runner: macos-15
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            target: universal-apple-darwin
+            bundle: dmg
+            extension: dmg
+          - name: Windows x64
+            runner: windows-2025
+            rust-targets: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            extension: exe
+    runs-on: ${{ matrix.runner }}
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+      - name: Check out tagged source
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check release version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          version = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} does not match the installer version {version}.")
+          PY
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
 
-      - name: Install Tauri Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libxdo-dev \
-            libssl-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Install JavaScript dependencies
         run: npm ci
@@ -50,104 +90,44 @@ jobs:
         run: npm test
 
       - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
-  build-macos:
-    name: Build macOS Universal
-    needs: verify
-    runs-on: macos-14
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+      - name: Build installer
+        run: npm run tauri build -- --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install JavaScript dependencies
-        run: npm ci
-
-      - name: Build macOS Universal DMG
-        run: npm run tauri build -- --ci --target universal-apple-darwin --bundles dmg
-
-      - name: Upload macOS package
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: macos-universal
+          name: ${{ matrix.target }}
           if-no-files-found: error
-          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-
-  build-windows:
-    name: Build Windows x64
-    needs: verify
-    runs-on: windows-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install JavaScript dependencies
-        run: npm ci
-
-      - name: Build Windows x64 installer
-        run: npm run tauri build -- --ci --target x86_64-pc-windows-msvc --bundles nsis
-
-      - name: Upload Windows package
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64
-          if-no-files-found: error
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.extension }}
 
   release:
     name: Publish GitHub Release
-    needs:
-      - build-macos
-      - build-windows
+    needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - name: Download packages
-        uses: actions/download-artifact@v4
+      - name: Download installers
+        uses: actions/download-artifact@v5
         with:
-          pattern: "*-*"
           path: release-assets
           merge-multiple: true
 
       - name: Generate SHA-256 checksums
         working-directory: release-assets
-        run: sha256sum * > SHA256SUMS.txt
+        run: sha256sum -- *.dmg *.exe > SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: release-assets/*
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          make_latest: ${{ contains(env.RELEASE_TAG, '-') && 'false' || 'legacy' }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.dmg
+            release-assets/*.exe
+            release-assets/SHA256SUMS.txt

@@ -43,17 +43,19 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## 发布
 
-项目使用 `uv` Python 单文件脚本更新版本并推送发布 tag。需要先安装 `uv`，然后在干净的 Git 工作区执行：
+安装 `uv`，并确认 `origin` 已配置 GitHub SSH 地址。在干净的工作区运行发布脚本：
 
 ```sh
-npm run release -- 0.2.0
-npm run release -- patch
+uv run scripts/release.py 0.2.0
+uv run scripts/release.py patch
 ```
 
-脚本会同步前端、Rust 和 Tauri 配置中的版本号，创建 `vX.Y.Z` tag 并推送到 `origin`。推送 tag 后，GitHub Actions 会验证代码并构建 macOS Universal DMG 和 Windows x64 NSIS 安装包，随后创建 GitHub Release。
+脚本同步项目版本和锁文件，将版本提交与 `vX.Y.Z` tag 一起推送到 `origin`。如果推送失败，解决 Git 错误后，用相同的完整版本号重试。
+
+GitHub Actions 在 macOS 和 Windows 上运行测试，构建 macOS Universal `.dmg` 和 Windows x64 NSIS `.exe`，并将两个安装包与 `SHA256SUMS.txt` 一起上传到 GitHub Release。`0.2.0-beta.1` 等预发布版本会标记为 Pre-release。
 
 发布前可以使用预览模式检查目标版本和 tag：
 
 ```sh
-npm run release -- 0.2.0 --dry-run
+uv run scripts/release.py 0.2.0 --dry-run
 ```
