@@ -88,7 +88,8 @@ def run_git(root: Path, *args: str, capture: bool = True) -> str:
         capture_output=capture,
     )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
+        output = result.stderr or result.stdout or ""
+        detail = output.strip() or f"退出码 {result.returncode}"
         raise RuntimeError(f"Git 命令失败：git {' '.join(args)}\n{detail}")
     return result.stdout.strip() if capture else ""
 
