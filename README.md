@@ -1,12 +1,13 @@
-# AAB Installer
+# BundleDock
 
-用于本地安装 Android App Bundle 的桌面应用，基于 Tauri 2（Rust 后端 + React 前端），支持 macOS 和 Windows。
+用于在 Android 设备上安装 APK 和 Android App Bundle（AAB）的桌面应用，基于 Tauri 2（Rust 后端 + React 前端），支持 macOS 和 Windows。
 
 ## 功能
 
 | 模块 | 应用行为 |
 | --- | --- |
 | AAB | 点击选择或拖入 `.aab`，读取大小、包名和版本。 |
+| APK | 点击选择或拖入 `.apk`，通过 ADB 使用原有签名安装。 |
 | 设备 | 实时监听 ADB 设备列表，插拔或授权时自动更新。当前没有可用的目标时，自动选择已授权设备。 |
 | 签名 | 支持自定义 Keystore 和本机调试密钥。保存自定义配置后，打开同包名的 AAB 会自动回填。自定义签名会与 AAB 的证书做 SHA-256 比对，签名不一致时显示红色提示。 |
 | 直接安装 | 用 bundletool 为选定设备生成临时 APK Set，再指定该设备安装。 |

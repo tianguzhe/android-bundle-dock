@@ -153,7 +153,7 @@ export function SettingsDialog({
           </Section>
 
           <div className="flex flex-col gap-1 pb-1 text-caption text-muted-foreground">
-            <span>AAB Installer {version}</span>
+            <span>BundleDock {version}</span>
             <PathText path={app.settings?.dataDirectory ?? null} />
           </div>
         </div>

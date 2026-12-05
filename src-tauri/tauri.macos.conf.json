@@ -4,7 +4,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AAB Installer",
+        "title": "BundleDock",
         "width": 1080,
         "height": 700,
         "minWidth": 820,

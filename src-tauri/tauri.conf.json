@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AAB Installer",
+  "productName": "BundleDock",
   "version": "0.1.0",
   "identifier": "com.aabinstaller.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AAB Installer",
+        "title": "BundleDock",
         "width": 1080,
         "height": 700,
         "minWidth": 820,

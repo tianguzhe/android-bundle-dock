@@ -34,5 +34,5 @@ fn main() {
             commands::write_text_file,
         ])
         .run(tauri::generate_context!())
-        .expect("failed to start AAB Installer");
+        .expect("failed to start BundleDock");
 }

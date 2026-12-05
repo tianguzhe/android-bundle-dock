@@ -21,7 +21,7 @@ export function TitleBar({ app, onOpenSettings }: { app: Installer; onOpenSettin
       <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2.5">
         <img src="/app-icon.png" alt="" className="pointer-events-none size-8" draggable={false} />
         <span data-tauri-drag-region className="truncate text-title font-semibold tracking-tight">
-          AAB Installer
+          BundleDock
         </span>
       </div>
       <DevicePicker app={app} />
