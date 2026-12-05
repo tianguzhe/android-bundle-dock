@@ -1,0 +1,419 @@
+//! IPC surface between the React front end and the installer core.
+//!
+//! Every command that touches the file system, spawns tools or waits on a
+//! child process runs on the blocking pool, so the webview never stalls.
+//! Errors cross the boundary as display strings; `{:#}` keeps the anyhow
+//! context chain that the core modules attach.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+};
+
+use anyhow::{Context as _, Result, bail};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State, async_runtime};
+
+use crate::{
+    aab, device_watch,
+    install::{self, Event, Stage},
+    process::{Cancellation, Cancelled},
+    settings::{self, Appearance, Credentials, Settings, Signing, SigningMode},
+    signature::{self, Comparison},
+    tools::{Device, Toolchain},
+};
+
+type CommandResult<T> = Result<T, String>;
+
+/// Background tasks that a newer request (or the user) may cancel.
+#[derive(Default)]
+pub struct Tasks {
+    install: Mutex<Option<Cancellation>>,
+    signature: Mutex<Option<Cancellation>>,
+    aliases: Mutex<Option<Cancellation>>,
+    device_watch: Mutex<Option<Cancellation>>,
+}
+
+fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
+    // The guarded values are plain cancellation flags, so a panic elsewhere
+    // cannot leave them inconsistent; recover instead of propagating poison.
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Cancels whatever task occupies `slot` and registers a fresh token.
+fn supersede(slot: &Mutex<Option<Cancellation>>) -> Cancellation {
+    let cancellation = Cancellation::default();
+    if let Some(previous) = lock(slot).replace(cancellation.clone()) {
+        previous.request();
+    }
+    cancellation
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> CommandResult<T> {
+    async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    theme_mode: Appearance,
+    signing_mode: SigningMode,
+    log_directory: PathBuf,
+    data_directory: PathBuf,
+    signing: Signing,
+}
+
+impl From<Settings> for SettingsView {
+    fn from(settings: Settings) -> Self {
+        Self {
+            theme_mode: settings.theme_mode,
+            signing_mode: settings.signing_mode,
+            log_directory: settings.log_directory(),
+            data_directory: settings::data_dir(),
+            signing: settings.signing(),
+        }
+    }
+}
+
+fn update_settings(
+    change: impl FnOnce(&mut Settings) -> Result<()> + Send + 'static,
+) -> impl FnOnce() -> Result<SettingsView> + Send + 'static {
+    move || settings::update(change).map(SettingsView::from)
+}
+
+#[tauri::command]
+pub async fn load_settings() -> CommandResult<SettingsView> {
+    blocking(|| settings::load().map(SettingsView::from)).await
+}
+
+#[tauri::command]
+pub async fn set_theme(mode: Appearance) -> CommandResult<SettingsView> {
+    blocking(update_settings(move |settings| {
+        settings.theme_mode = mode;
+        Ok(())
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn set_signing_mode(mode: SigningMode) -> CommandResult<SettingsView> {
+    blocking(update_settings(move |settings| {
+        settings.signing_mode = mode;
+        Ok(())
+    }))
+    .await
+}
+
+/// `None` restores the default directory inside the app data folder.
+#[tauri::command]
+pub async fn set_log_directory(directory: Option<PathBuf>) -> CommandResult<SettingsView> {
+    blocking(update_settings(move |settings| {
+        if directory.as_deref().is_some_and(|path| !path.is_dir()) {
+            bail!("请选择有效的日志目录");
+        }
+        settings.log_directory = directory;
+        Ok(())
+    }))
+    .await
+}
+
+/// Stores credentials by keystore fingerprint and, when known, by package
+/// name so the next bundle with that package restores them automatically.
+#[tauri::command]
+pub async fn save_signing(
+    signing: Signing,
+    package: Option<String>,
+) -> CommandResult<SettingsView> {
+    blocking(update_settings(move |settings| {
+        settings.save_signing(signing, package.as_deref())
+    }))
+    .await
+}
+
+/// Returns the first problem with a custom signing setup, or `None` when it
+/// is complete. The keystore check hits the file system.
+#[tauri::command]
+pub async fn validate_signing(signing: Signing) -> CommandResult<Option<String>> {
+    blocking(move || Ok(signing.validate().err().map(|error| error.to_string()))).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleView {
+    path: PathBuf,
+    name: String,
+    size_label: String,
+    package: Option<String>,
+    version: Option<String>,
+    saved_signing: Option<Signing>,
+}
+
+#[tauri::command]
+pub async fn inspect_bundle(path: PathBuf) -> CommandResult<BundleView> {
+    blocking(move || {
+        let bundle = aab::inspect(path)?;
+        // A broken settings file must not block inspection; it only loses the
+        // convenience of restoring saved credentials.
+        let saved_signing = bundle
+            .package
+            .as_deref()
+            .and_then(|package| settings::load().ok()?.signing_for_package(package));
+        Ok(BundleView {
+            name: bundle.name(),
+            size_label: bundle.size_label(),
+            path: bundle.path,
+            package: bundle.package,
+            version: bundle.version,
+            saved_signing,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn keystore_credentials(path: PathBuf) -> CommandResult<Credentials> {
+    blocking(move || settings::load()?.credentials_for(&path)).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsView {
+    adb: Option<PathBuf>,
+    java: Option<PathBuf>,
+    bundletool: Option<PathBuf>,
+    jarsigner: Option<PathBuf>,
+    keytool: Option<PathBuf>,
+    ready: bool,
+}
+
+impl From<Toolchain> for ToolsView {
+    fn from(tools: Toolchain) -> Self {
+        Self {
+            ready: tools.ready(),
+            adb: tools.adb,
+            java: tools.java,
+            bundletool: tools.bundletool,
+            jarsigner: tools.jarsigner,
+            keytool: tools.keytool,
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    #[serde(flatten)]
+    device: Device,
+    name: String,
+    status_label: String,
+    ready: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceList {
+    devices: Vec<DeviceView>,
+    error: Option<String>,
+}
+
+impl From<Result<Vec<Device>>> for DeviceList {
+    fn from(result: Result<Vec<Device>>) -> Self {
+        match result {
+            Ok(devices) => Self {
+                devices: devices
+                    .into_iter()
+                    .map(|device| DeviceView {
+                        name: device.name().replace('_', " "),
+                        status_label: device.status_label().to_owned(),
+                        ready: device.ready(),
+                        device,
+                    })
+                    .collect(),
+                error: None,
+            },
+            Err(error) => Self {
+                devices: Vec::new(),
+                error: Some(format!("{error:#}")),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    tools: ToolsView,
+    devices: DeviceList,
+}
+
+/// Rediscovers the toolchain, lists devices once, then keeps pushing
+/// `devices` events from an adb watcher until the next scan replaces it.
+#[tauri::command]
+pub async fn scan(app: AppHandle, tasks: State<'_, Tasks>) -> CommandResult<ScanResult> {
+    let watch = supersede(&tasks.device_watch);
+    let (tools, devices) = blocking(|| {
+        let tools = Toolchain::discover();
+        let devices = tools.scan();
+        Ok((tools, devices))
+    })
+    .await?;
+    if let Some(adb) = tools.adb.clone() {
+        // A newer scan may already have cancelled this token; the watcher then
+        // returns immediately instead of emitting stale lists.
+        thread::spawn(move || {
+            device_watch::watch(&adb, &watch, |result| {
+                let _ = app.emit("devices", DeviceList::from(result));
+            });
+        });
+    }
+    Ok(ScanResult {
+        tools: tools.into(),
+        devices: devices.into(),
+    })
+}
+
+/// Compares the bundle certificate with the selected keystore alias.
+/// Returns `None` when a newer comparison superseded this one.
+#[tauri::command]
+pub async fn compare_signature(
+    tasks: State<'_, Tasks>,
+    aab: PathBuf,
+    signing: Signing,
+) -> CommandResult<Option<Comparison>> {
+    let cancel = supersede(&tasks.signature);
+    blocking(move || {
+        let tools = Toolchain::discover();
+        let (Some(keytool), Some(jarsigner)) = (tools.keytool, tools.jarsigner) else {
+            bail!("请安装包含 keytool 和 jarsigner 的 JDK");
+        };
+        match signature::compare(&aab, &signing, &keytool, &jarsigner, &cancel) {
+            Ok(comparison) => Ok(Some(comparison)),
+            Err(_) if cancel.is_cancelled() => Ok(None),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+}
+
+/// Reads the signing-capable aliases of a keystore. Returns `None` when a
+/// newer request (the user kept typing the password) superseded this one.
+#[tauri::command]
+pub async fn list_aliases(
+    tasks: State<'_, Tasks>,
+    keystore: PathBuf,
+    password: String,
+) -> CommandResult<Option<Vec<String>>> {
+    let cancel = supersede(&tasks.aliases);
+    blocking(move || {
+        let keytool = Toolchain::discover()
+            .keytool
+            .context("请安装包含 keytool 的 JDK")?;
+        match signature::list_aliases(&keystore, &password, &keytool, &cancel) {
+            Ok(aliases) => Ok(Some(aliases)),
+            Err(_) if cancel.is_cancelled() => Ok(None),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallRequest {
+    aab: PathBuf,
+    device: Device,
+    mode: SigningMode,
+    signing: Signing,
+    remove_mapping: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InstallOutcome {
+    Completed,
+    Cancelled,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StagePayload {
+    stage: Stage,
+    label: &'static str,
+    percent: u8,
+}
+
+/// Runs one install at a time. Progress arrives as `install-stage` and
+/// `install-log` events; failures are returned as the command error.
+#[tauri::command]
+pub async fn start_install(
+    app: AppHandle,
+    tasks: State<'_, Tasks>,
+    request: InstallRequest,
+) -> CommandResult<InstallOutcome> {
+    let cancel = {
+        let mut slot = lock(&tasks.install);
+        if slot.is_some() {
+            return Err("已有安装任务正在进行".into());
+        }
+        slot.insert(Cancellation::default()).clone()
+    };
+    let request = install::Request {
+        aab: request.aab,
+        device: request.device,
+        signing: request.signing,
+        mode: request.mode,
+        remove_mapping: request.remove_mapping,
+    };
+    let result = blocking(move || {
+        let outcome = install::run(request, &cancel, |event| {
+            let _ = match event {
+                Event::Stage(stage) => app.emit(
+                    "install-stage",
+                    StagePayload {
+                        stage,
+                        label: stage.label(),
+                        percent: stage.percent(),
+                    },
+                ),
+                Event::Log(line) => app.emit("install-log", line),
+            };
+        });
+        match outcome {
+            Ok(()) => Ok(InstallOutcome::Completed),
+            Err(error) if error.is::<Cancelled>() => Ok(InstallOutcome::Cancelled),
+            Err(error) => Err(error),
+        }
+    })
+    .await;
+    // Release the slot on every path, including worker panics.
+    *lock(&tasks.install) = None;
+    result
+}
+
+#[tauri::command]
+pub fn cancel_install(tasks: State<'_, Tasks>) {
+    if let Some(cancel) = lock(&tasks.install).as_ref() {
+        cancel.request();
+    }
+}
+
+#[tauri::command]
+pub async fn clean_temporary_files() -> CommandResult<usize> {
+    blocking(install::clean_temporary_files).await
+}
+
+/// Writes exported logs. The path always comes from a native save dialog.
+#[tauri::command]
+pub async fn write_text_file(path: PathBuf, contents: String) -> CommandResult<()> {
+    blocking(move || {
+        fs::write(&path, contents).with_context(|| format!("无法写入 {}", path.display()))
+    })
+    .await
+}

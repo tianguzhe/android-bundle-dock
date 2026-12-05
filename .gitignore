@@ -11,12 +11,15 @@ FairGuard*.jar
 bundletool-all-*.jar
 modules/
 
-# Flutter build and generated files
-aabTools/build/
-aabTools/dist/
-aabTools/.dart_tool/
-aabTools/.flutter-plugins
-aabTools/.flutter-plugins-dependencies
-aabTools/.packages
-aabTools/.pub-cache/
-aabTools/coverage/
+# Optional bundled platform runtimes
+/resources/runtime/macos/
+/resources/runtime/windows/
+
+# Rust build and packages
+/target/
+/dist/
+
+# Frontend and Tauri build output
+/node_modules/
+/src-tauri/target/
+/src-tauri/gen/schemas/

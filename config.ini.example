@@ -1,5 +1,0 @@
-[signinfo]
-keystore-path=path/to/your-signing.jks
-alias=your-key-alias
-password=your-keystore-password
-alias-pwd=your-key-password

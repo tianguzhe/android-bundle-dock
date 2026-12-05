@@ -1,80 +1,41 @@
-# aabTools
+# AAB Installer
 
-用于本地处理 Android `.aab` 文件，并提供 macOS 和 Windows 桌面应用。
+用于本地安装 Android App Bundle 的桌面应用，基于 Tauri 2（Rust 后端 + React 前端），支持 macOS 和 Windows。
 
 ## 功能
 
-- 使用签名文件生成并安装 `.apks`
-- 删除 AAB 中的混淆映射元数据
-- 使用 JDK `jarsigner` 重新签名处理后的 AAB
-- 生成并安装处理后的 `.apks`
-- 选择 Android 设备并查看实时处理日志
+| 模块 | 应用行为 |
+| --- | --- |
+| AAB | 点击选择或拖入 `.aab`，读取大小、包名和版本。 |
+| 设备 | 实时监听 ADB 设备列表，插拔或授权时自动更新。当前没有可用的目标时，自动选择已授权设备。 |
+| 签名 | 支持自定义 Keystore 和本机调试密钥。保存自定义配置后，打开同包名的 AAB 会自动回填。自定义签名会与 AAB 的证书做 SHA-256 比对，签名不一致时显示红色提示。 |
+| 直接安装 | 用 bundletool 为选定设备生成临时 APK Set，再指定该设备安装。 |
+| 移除映射后安装 | 复制 AAB，移除旧签名和混淆映射，使用 `jarsigner` 重签并构建 APK Set。输出文件保存在原 AAB 同目录。 |
+| 日志与设置 | 显示进度并支持取消，实时查看、复制、清空和导出日志。可以切换主题、重新检查工具链和清理遗留临时文件。 |
 
-## 环境要求
+## 开发
 
-脚本需要以下工具：
-
-- `java`
-- 完整 JDK 提供的 `jarsigner`
-- `zip`
-- `zipinfo`
-- `adb`
-- `bundletool-all-1.17.1.jar`
-
-另外需要一台已连接并可被 `adb devices` 识别的 Android 设备，以及可用的 `.jks` 签名文件。
-
-## 配置脚本
-
-复制配置示例并填写签名信息：
+需要 Rust stable、Node.js 20+，以及 Tauri 的[平台依赖](https://tauri.app/start/prerequisites/)（macOS：Xcode Command Line Tools；Windows：Visual Studio C++ Build Tools 和 WebView2）。运行应用还需要 Android Platform Tools 和 JDK。bundletool 1.17.1 位于 `resources/runtime/bundletool.jar`。
 
 ```sh
-cp config.ini.example config.ini
+npm install
+npm run tauri dev     # 启动开发版（前端热更新）
+npm test              # 前端单元测试
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-配置文件格式如下：
+目录结构：
 
-```ini
-[signinfo]
-keystore-path=novelworld.jks
-alias=key0
-password=your_keystore_password
-alias-pwd=your_key_password
-```
+| 路径 | 内容 |
+| --- | --- |
+| `src/` | React + TypeScript 前端（Tailwind CSS、shadcn/ui） |
+| `src-tauri/src/` | Rust 后端：AAB 解析、签名、安装流程；`commands.rs` 是前后端接口 |
+| `resources/` | 图标和打包进应用的运行资源 |
 
-`keystore-path` 支持相对路径和绝对路径。相对路径默认相对于脚本所在目录解析。`config.ini` 支持 LF 和 CRLF 换行格式。
+应用从打包资源、Android SDK、JDK 安装目录或 `PATH` 查找工具。也可设置 `AAB_RUNTIME_ROOT` 来指定运行资源目录。设置和签名配置位于 macOS 的 `~/Library/Application Support/AAB Installer/settings.json` 或 Windows 的 `%APPDATA%\AAB Installer\settings.json`。
 
-请将签名文件和真实的 `config.ini` 保存在本机，不要提交到仓库。
+## 打包
 
-## 使用脚本
+在目标平台执行 `npm run tauri build`。macOS 生成 `.app` 和 `.dmg`，Windows 生成 NSIS 安装包，产物在 `src-tauri/target/release/bundle/`。
 
-直接安装 AAB：
-
-```sh
-./install_aab.sh /path/to/app.aab
-```
-
-删除混淆映射后重新签名并安装：
-
-```sh
-./remove_aab_mapping.sh /path/to/app.aab
-```
-
-第二个脚本会先复制输入 AAB，再从临时副本中删除以下 ZIP 条目：
-
-- `META-INF/*`
-- `BUNDLE-METADATA/com.android.tools.build.obfuscation/*`
-
-原始 AAB 不会被修改。脚本随后使用 `jarsigner` 生成 `${name}_jarsigner_signed.aab`，再使用 bundletool 生成并安装对应的 `.apks`。
-
-## Flutter 桌面应用
-
-应用源码位于 `aabTools/`。
-
-```sh
-cd aabTools
-flutter pub get
-flutter run -d macos
-flutter run -d windows
-```
-
-macOS DMG 和 Windows 安装包的构建说明位于 [aabTools/docs/packaging.md](aabTools/docs/packaging.md)。应用运行时会优先使用打包资源中的 `bundletool.jar`、`adb`、Java 和 `jarsigner`，开发环境中也可以使用 `PATH` 中的工具。
+标准安装包包含 bundletool。自带 adb 和 JDK 的打包方式见 [运行资源说明](resources/runtime/README.md)。
