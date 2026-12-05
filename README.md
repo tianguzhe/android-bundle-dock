@@ -40,3 +40,20 @@ cargo test --manifest-path src-tauri/Cargo.toml
 在目标平台执行 `npm run tauri build`。macOS 生成 `.app` 和 `.dmg`，Windows 生成 NSIS 安装包，产物在 `src-tauri/target/release/bundle/`。
 
 标准安装包包含 bundletool。自带 adb 和 JDK 的打包方式见 [运行资源说明](resources/runtime/README.md)。
+
+## 发布
+
+项目使用 `uv` Python 单文件脚本更新版本并推送发布 tag。需要先安装 `uv`，然后在干净的 Git 工作区执行：
+
+```sh
+npm run release -- 0.2.0
+npm run release -- patch
+```
+
+脚本会同步前端、Rust 和 Tauri 配置中的版本号，创建 `vX.Y.Z` tag 并推送到 `origin`。推送 tag 后，GitHub Actions 会验证代码并构建 macOS Universal DMG 和 Windows x64 NSIS 安装包，随后创建 GitHub Release。
+
+发布前可以使用预览模式检查目标版本和 tag：
+
+```sh
+npm run release -- 0.2.0 --dry-run
+```
