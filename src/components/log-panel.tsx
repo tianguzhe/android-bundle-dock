@@ -1,7 +1,8 @@
-import { ArrowDownToLineIcon, CopyIcon, DownloadIcon, Trash2Icon } from "lucide-react";
+import { ArrowDownToLineIcon, CopyIcon, DownloadIcon, SquareTerminalIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { PaneHeader } from "@/components/panel-tabs";
+import { IconTile } from "@/components/step";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import type { Installer } from "@/hooks/use-installer";
@@ -85,7 +86,10 @@ export function LogPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
             ))}
           </div>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-1 font-sans select-none">
+          <div className="flex h-full flex-col items-center justify-center gap-1 px-5 text-center font-sans select-none">
+            <IconTile className="mb-2 size-12 [&_svg]:size-6">
+              <SquareTerminalIcon />
+            </IconTile>
             <span className="text-body font-medium text-foreground">还没有日志</span>
             <span className="text-small text-muted-foreground">
               开始安装后，bundletool 和 adb 的输出会实时显示在这里

@@ -34,7 +34,7 @@ export function BundleStep({ app }: { app: Installer }) {
       {bundle ? (
         <div
           className={cn(
-            "-m-2 flex items-center gap-3.5 rounded-lg p-2 transition-colors",
+            "flex items-center gap-3 rounded-lg border bg-muted px-3 py-3.5 transition-colors",
             dragging && "bg-accent",
           )}
         >
@@ -69,16 +69,16 @@ export function BundleStep({ app }: { app: Installer }) {
           disabled={!editable}
           onClick={() => app.pickFile("bundle")}
           className={cn(
-            "flex h-[120px] flex-col items-center justify-center gap-2.5 rounded-lg border-2 border-dashed border-border bg-muted transition-colors outline-none",
-            "hover:border-accent-ink/60 hover:bg-accent/40 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60",
-            dragging && "border-accent-ink bg-accent",
+            "bundle-drop flex h-[132px] cursor-pointer flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-input bg-muted transition-colors outline-none",
+            "hover:border-accent-ink focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
+            dragging && "border-accent-ink bg-accent bg-none",
           )}
         >
-          <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-secondary-foreground [&_svg]:size-5">
+          <IconTile className="size-10">
             {inspecting ? <LoaderCircleIcon className="animate-spin" /> : <FileUpIcon />}
-          </span>
+          </IconTile>
           <span className="flex flex-col items-center">
-            <span className="text-body font-medium">
+            <span className="text-body font-semibold">
               {inspecting ? "正在读取 AAB…" : dragging ? "松开以载入" : "拖入 .aab 文件"}
             </span>
             {!inspecting && <span className="text-small text-muted-foreground">或点击选择</span>}

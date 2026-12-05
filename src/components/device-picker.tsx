@@ -58,7 +58,7 @@ export function DevicePicker({ app }: { app: Installer }) {
           disabled={app.busy}
           onClick={() => setOpen(true)}
           className={cn(
-            "flex h-8 max-w-64 min-w-0 items-center gap-2 rounded-sm border border-input bg-card pr-2 pl-3 text-small font-medium transition-colors outline-none",
+            "flex h-8 max-w-64 min-w-0 items-center gap-2 rounded-full border bg-card pr-2.5 pl-3 text-small font-medium transition-colors outline-none",
             "hover:bg-secondary focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60",
           )}
         >
@@ -130,7 +130,7 @@ function DeviceDialog({
                 )}
               >
                 <IconTile
-                  className={cn("size-9", !device.ready && "bg-muted text-muted-foreground")}
+                  className={cn("size-9", !device.ready && "bg-muted bg-none text-muted-foreground")}
                 >
                   <SmartphoneIcon />
                 </IconTile>

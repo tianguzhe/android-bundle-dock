@@ -68,6 +68,7 @@ export function WavyProgress({
   return (
     <div
       role="progressbar"
+      aria-label="安装进度"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={clamped}

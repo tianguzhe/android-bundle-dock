@@ -7,80 +7,84 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * Material 3 Expressive, seeded from Android green (#3DDC84).
- *
- * Hierarchy comes from tone, not shadows: a tinted canvas
- * (surface-container) holds white panels (surface-container-lowest);
- * fields and selections use the higher containers.
- *
- * Token names follow shadcn/ui so its primitives keep working; the
- * comments give the Material role each one plays.
- */
+/* Navy and periwinkle from the app icon, with mint for primary actions. */
 :root {
-  --background: #e8eee6; /* surface-container: window canvas */
-  --card: #ffffff; /* surface-container-lowest: panels */
-  --muted: #eef3eb; /* surface-container-high: filled fields, rows */
-  --foreground: #181d18; /* on-surface */
-  --muted-foreground: #424942; /* on-surface-variant */
-  --border: #dde4da; /* outline-variant, softened for dividers */
-  --input: #727970; /* outline: outlined buttons and chips */
+  color-scheme: light;
+  --background: #e7edf9;
+  --card: #fafdff;
+  --muted: #eef3fc;
+  --foreground: #152344;
+  --muted-foreground: #4e5d7a;
+  --border: #d8e2f4;
+  --input: #9baed0;
 
-  --primary: #3ddc84; /* Android green, used as primary-container */
-  --primary-foreground: #00210e;
-  --accent-ink: #006d3b; /* primary (tone 40): green text and focus */
-  --accent: #c2f2d2; /* primary-container tint for hovers and drops */
-  --accent-foreground: #00210e;
-  --secondary: #d3e8d5; /* secondary-container: selected segments, chips */
-  --secondary-foreground: #0e2015;
+  --primary: #6ce5bb;
+  --primary-foreground: #092c2a;
+  --accent-ink: #215ca4;
+  --accent: #dbeafe;
+  --accent-foreground: #163c72;
+  --secondary: #e4ecfc;
+  --secondary-foreground: #233f6e;
 
-  --popover: #f6fbf3;
-  --popover-foreground: #181d18;
-  --card-foreground: #181d18;
+  --popover: #f8fbff;
+  --popover-foreground: #152344;
+  --card-foreground: #152344;
 
-  --success: #006d3b;
-  --warning: #7d5700;
-  --warning-container: #ffdea6;
-  --destructive: #ba1a1a;
-  --destructive-container: #ffdad6;
+  --success: #087155;
+  --warning: #805400;
+  --warning-container: #fff0cc;
+  --destructive: #af2942;
+  --destructive-container: #ffe4eb;
   --destructive-foreground: #ffffff;
-  --ring: rgb(0 109 59 / 40%);
+  --ring: rgb(48 107 211 / 60%);
 
-  --console: #f3f7f1;
-  --console-foreground: #2a312b;
+  --console: #f2f6fe;
+  --console-foreground: #283c63;
+  --canvas-blue: #d9e2ff;
+  --canvas-teal: #d5f0f2;
+  --surface-shadow: 0 4px 12px rgb(32 56 108 / 7%);
+  --tile-sheen: linear-gradient(145deg, #edf3ff, #d8e8fc);
+  --drop-sheen: linear-gradient(145deg, #f0f2ff, #edf7fc);
+  --install-sheen: linear-gradient(115deg, #9bedac, #65e5c7 72%, #78e6e8);
+  --selection-line: linear-gradient(90deg, #5777dc, #1d9c9d);
 }
 
-.dark {
-  --background: #0f1510;
-  --card: #1b211c;
-  --muted: #252b26;
-  --foreground: #dfe4dc;
-  --muted-foreground: #c1c9bf;
-  --border: #2f3630;
-  --input: #8b938a;
+:is(.dark, .status-band) {
+  color-scheme: dark;
+  --background: #091225;
+  --card: #101d35;
+  --muted: #182944;
+  --foreground: #eaf2ff;
+  --muted-foreground: #9fb2d3;
+  --border: #293f62;
+  --input: #58719a;
 
-  --primary: #3ddc84;
-  --primary-foreground: #00210e;
-  --accent-ink: #6bdf95;
-  --accent: #00522b;
-  --accent-foreground: #9ef5b8;
-  --secondary: #374b3c;
-  --secondary-foreground: #d3e8d5;
+  --accent-ink: #9cbfff;
+  --accent: #233e67;
+  --accent-foreground: #d3e5ff;
+  --secondary: #203553;
+  --secondary-foreground: #c7ddff;
 
-  --popover: #252b26;
-  --popover-foreground: #dfe4dc;
-  --card-foreground: #dfe4dc;
+  --popover: #162641;
+  --popover-foreground: #eaf2ff;
+  --card-foreground: #eaf2ff;
 
-  --success: #6bdf95;
-  --warning: #f5bd4f;
-  --warning-container: #5e4100;
-  --destructive: #ffb4ab;
-  --destructive-container: #93000a;
-  --destructive-foreground: #690005;
-  --ring: rgb(107 223 149 / 45%);
+  --success: #72e3ba;
+  --warning: #f9cc79;
+  --warning-container: #47341e;
+  --destructive: #ff9eb2;
+  --destructive-container: #49243a;
+  --destructive-foreground: #3d1226;
+  --ring: rgb(135 183 255 / 65%);
 
-  --console: #141a15;
-  --console-foreground: #c9d1c7;
+  --console: #0c172d;
+  --console-foreground: #c5d7f4;
+  --canvas-blue: #172957;
+  --canvas-teal: #0c2a3f;
+  --surface-shadow: 0 4px 14px rgb(2 8 22 / 24%);
+  --tile-sheen: linear-gradient(145deg, #253c65, #172847);
+  --drop-sheen: linear-gradient(145deg, #1c2b51, #132b46);
+  --selection-line: linear-gradient(90deg, #8b9dff, #61e7ce);
 }
 
 @theme inline {
@@ -158,6 +162,9 @@
   }
   body {
     @apply bg-background font-sans text-body text-foreground antialiased select-none;
+    background-image:
+      radial-gradient(ellipse at 8% -12%, var(--canvas-blue), transparent 61%),
+      radial-gradient(ellipse at 97% 0%, var(--canvas-teal), transparent 53%);
     overscroll-behavior: none;
   }
   input,
@@ -183,5 +190,56 @@
       animation-duration: 0.01ms !important;
       transition-duration: 0.01ms !important;
     }
+  }
+}
+
+@layer components {
+  .app-panel {
+    box-shadow: var(--surface-shadow);
+  }
+
+  .status-band {
+    isolation: isolate;
+    border-color: #446394;
+    background:
+      radial-gradient(ellipse at 97% 0%, rgb(29 137 158 / 52%), transparent 48%),
+      radial-gradient(ellipse at 21% -26%, #40549a, transparent 73%),
+      linear-gradient(119deg, #172b58, #0c1c3b 73%);
+    box-shadow: inset 0 1px rgb(165 197 255 / 15%), 0 6px 18px rgb(10 33 76 / 19%);
+  }
+
+  .status-band::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    top: -94px;
+    right: -44px;
+    width: 304px;
+    height: 220px;
+    border: 1px solid rgb(141 230 238 / 29%);
+    border-radius: 50%;
+    box-shadow:
+      0 0 0 13px rgb(144 218 255 / 8%),
+      0 0 0 38px rgb(144 218 255 / 5%),
+      inset 0 0 30px rgb(106 230 216 / 10%);
+    transform: rotate(-26deg);
+    pointer-events: none;
+  }
+
+  .icon-tile {
+    background-image: var(--tile-sheen);
+  }
+
+  .bundle-drop {
+    background-image: var(--drop-sheen);
+  }
+
+  .install-primary:enabled {
+    background-image: var(--install-sheen);
+    box-shadow: inset 0 1px rgb(255 255 255 / 58%), 0 4px 14px rgb(28 157 125 / 23%);
+  }
+
+  .tab-indicator {
+    background-image: var(--selection-line);
   }
 }

@@ -1,10 +1,9 @@
+import { ClipboardCheckIcon, SquareTerminalIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { Installer, Panel } from "@/hooks/use-installer";
 import { countAudit } from "@/lib/status";
 import { cn } from "@/lib/utils";
-
-
 /** Tab strip shared by the audit and log panes; `actions` sit on the right. */
 export function PaneHeader({ tabs, actions }: { tabs: ReactNode; actions: ReactNode }) {
   return (
@@ -15,7 +14,6 @@ export function PaneHeader({ tabs, actions }: { tabs: ReactNode; actions: ReactN
   );
 }
 
-/** Material 3 primary tabs: the active one gets a rounded indicator under its label. */
 export function PanelTabs({ app }: { app: Installer }) {
   const counts = app.audit.kind === "done" ? countAudit(app.audit.report) : null;
   const auditCount =
@@ -30,9 +28,11 @@ export function PanelTabs({ app }: { app: Installer }) {
   return (
     <div role="tablist" className="flex h-full items-stretch gap-1">
       <Tab app={app} value="audit" count={auditCount}>
+        <ClipboardCheckIcon aria-hidden className="size-4" />
         提审检查
       </Tab>
       <Tab app={app} value="logs" count={logCount}>
+        <SquareTerminalIcon aria-hidden className="size-4" />
         日志
       </Tab>
     </div>
@@ -59,13 +59,13 @@ function Tab({
       onClick={() => app.setPanel(value)}
       className={cn(
         "relative flex items-center gap-1.5 rounded-t-md px-3 text-body font-medium transition-colors outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.08]",
-        selected ? "text-accent-ink" : "text-muted-foreground hover:text-foreground",
+        selected ? "bg-secondary/45 text-accent-ink" : "text-muted-foreground hover:text-foreground",
       )}
     >
       {children}
       {count}
       {selected && (
-        <span className="absolute inset-x-3 bottom-0 h-[3px] rounded-t-full bg-accent-ink" />
+        <span className="tab-indicator absolute inset-x-3 bottom-0 h-0.5 rounded-t-full" />
       )}
     </button>
   );

@@ -11,14 +11,14 @@ import { cn } from "@/lib/utils";
 const TONE: Record<Tone, { icon: ReactNode; badge: string; ink: string; bar: string }> = {
   neutral: {
     icon: <MinusIcon />,
-    badge: "fill-muted text-muted-foreground",
+    badge: "fill-secondary text-accent-ink",
     ink: "text-muted-foreground",
     bar: "bg-muted-foreground",
   },
   ready: {
     icon: <ArrowRightIcon />,
     badge: "fill-primary text-primary-foreground",
-    ink: "text-accent-ink",
+    ink: "text-success",
     bar: "bg-primary",
   },
   busy: {
@@ -30,7 +30,7 @@ const TONE: Record<Tone, { icon: ReactNode; badge: string; ink: string; bar: str
   success: {
     icon: <CheckIcon strokeWidth={3} />,
     badge: "fill-primary text-primary-foreground",
-    ink: "text-accent-ink",
+    ink: "text-success",
     bar: "bg-primary",
   },
   danger: {
@@ -43,11 +43,6 @@ const TONE: Record<Tone, { icon: ReactNode; badge: string; ink: string; bar: str
 
 const PHASES = ["准备签名", "生成 APK Set", "安装到设备"];
 
-/**
- * The screen's focal point, in Material 3 Expressive: a cookie-shaped state
- * badge, an expanded-width percentage and the wavy progress indicator.
- * Everything else on the page stays quiet around it.
- */
 export function StatusBand({ app }: { app: Installer }) {
   const status = deriveStatus({
     busy: app.busy,
@@ -65,18 +60,20 @@ export function StatusBand({ app }: { app: Installer }) {
   const showPercent = app.busy || app.progress.stage === "completed";
 
   return (
-    <section className="flex shrink-0 flex-col gap-5 rounded-xl bg-card px-6 pt-5 pb-5">
+    <section className="status-band relative flex shrink-0 flex-col gap-4 overflow-hidden rounded-xl border px-5 py-5 text-foreground xl:px-6">
       <div className="flex items-center gap-4">
-        <CookieBadge className={tone.badge} spinning={status.tone === "busy"}>
-          {tone.icon}
-        </CookieBadge>
+        <span className="grid shrink-0 place-items-center rounded-full border border-accent-ink/25 bg-background/25 p-1 shadow-[0_0_28px_rgb(117_175_255/15%)]">
+          <CookieBadge className={tone.badge} spinning={status.tone === "busy"}>
+            {tone.icon}
+          </CookieBadge>
+        </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h1 className="truncate text-headline font-medium">{status.title}</h1>
+          <h1 className="truncate text-[26px]/[1.25] font-semibold tracking-tight">{status.title}</h1>
           {status.detail && (
             <Hint content={status.detail.length > 60 ? status.detail : undefined}>
               <p
                 className={cn(
-                  "line-clamp-2 text-body break-all text-muted-foreground select-text",
+                  "line-clamp-2 text-body break-words text-muted-foreground select-text",
                   status.tone === "danger" && "text-destructive",
                 )}
               >
@@ -103,17 +100,21 @@ export function StatusBand({ app }: { app: Installer }) {
         indicatorClass={tone.bar}
       />
 
-      <ol className="flex items-center gap-3">
+      <ol className="flex items-center gap-2.5 border-t border-foreground/10 pt-3">
         {PHASES.map((label, index) => {
           const number = index + 1;
           const done = phase > number;
           const active = phase === number;
           return (
-            <li key={label} className={cn("flex items-center gap-3", index > 0 && "flex-1")}>
+            <li
+              key={label}
+              aria-current={active ? "step" : undefined}
+              className={cn("flex items-center gap-2.5", index > 0 && "flex-1")}
+            >
               {index > 0 && (
                 <span
                   className={cn(
-                    "h-0.5 min-w-4 flex-1 rounded-full transition-colors duration-500",
+                    "h-px min-w-2 flex-1 rounded-full transition-colors duration-500",
                     phase >= number ? "bg-primary" : "bg-secondary",
                   )}
                 />

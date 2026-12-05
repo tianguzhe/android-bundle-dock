@@ -10,7 +10,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // Filled, in Android green with dark ink: the one loud control on screen.
+        // Mint fill for primary actions.
         default: "bg-primary text-primary-foreground hover:brightness-95 active:brightness-90",
         // Filled tonal.
         secondary: "bg-secondary text-secondary-foreground hover:brightness-95 dark:hover:brightness-110",

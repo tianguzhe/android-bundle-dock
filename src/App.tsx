@@ -24,9 +24,9 @@ export function App() {
     <TooltipProvider>
       <div className="flex h-full flex-col">
         <TitleBar app={app} onOpenSettings={() => setSettingsOpen(true)} />
-        <main className="flex min-h-0 flex-1 gap-3 px-3 pb-3">
+        <main className="flex min-h-0 flex-1 gap-4 px-4 pb-4">
           {/* Inputs, in the order they are chosen; the device sits in the title bar. */}
-          <aside className="flex w-[352px] shrink-0 flex-col gap-3 xl:w-[384px]">
+          <aside className="flex w-[clamp(19rem,32vw,23rem)] shrink-0 flex-col gap-3">
             {/* Padding keeps panel shadows from being clipped by the scroller. */}
             <div className="-m-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1">
               <BundleStep app={app} />
@@ -35,7 +35,7 @@ export function App() {
             <ActionBar app={app} />
           </aside>
           {/* Outcome: what is happening now, then Play readiness or raw output. */}
-          <section className="flex min-w-0 flex-1 flex-col gap-3">
+          <section className="flex min-w-0 flex-1 flex-col gap-4">
             <StatusBand app={app} />
             <Panel className="min-h-0 flex-1 overflow-hidden">
               {app.panel === "audit" ? (

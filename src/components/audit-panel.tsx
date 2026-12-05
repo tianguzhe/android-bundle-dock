@@ -11,6 +11,7 @@ import {
 import { type ReactNode, useState } from "react";
 
 import { PaneHeader } from "@/components/panel-tabs";
+import { IconTile } from "@/components/step";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import type { Installer } from "@/hooks/use-installer";
@@ -21,7 +22,7 @@ import { cn } from "@/lib/utils";
 const STATUS: Record<AuditStatus, { icon: ReactNode; ink: string; dot: string }> = {
   fail: { icon: <CircleXIcon />, ink: "text-destructive", dot: "bg-destructive" },
   warn: { icon: <TriangleAlertIcon />, ink: "text-warning", dot: "bg-warning" },
-  pass: { icon: <CircleCheckIcon />, ink: "text-success", dot: "bg-primary" },
+  pass: { icon: <CircleCheckIcon />, ink: "text-success", dot: "bg-success" },
   info: { icon: <InfoIcon />, ink: "text-muted-foreground", dot: "bg-muted-foreground/50" },
 };
 
@@ -65,7 +66,9 @@ export function AuditPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
               </>
             ) : (
               <>
-                <FileSearchIcon className="size-6 text-muted-foreground/60" />
+                <IconTile className="mb-1 size-12 [&_svg]:size-6">
+                  <FileSearchIcon />
+                </IconTile>
                 <span className="text-body font-medium">载入 AAB 后自动检查</span>
                 <span className="max-w-sm text-small text-muted-foreground">
                   覆盖 targetSdk、R8 覆盖率、16 KB 页对齐、结算库版本和敏感权限
@@ -83,7 +86,7 @@ function Report({ report }: { report: AuditReport }) {
   const counts = countAudit(report);
   return (
     <>
-      <div className="flex shrink-0 items-center gap-5 border-b px-5 py-3 text-small">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/65 px-5 py-2.5 text-small">
         <Tally status="fail" count={counts.fail} label="项不通过" />
         <Tally status="warn" count={counts.warn} label="项需注意" />
         <Tally status="pass" count={counts.pass} label="项通过" />
@@ -100,9 +103,9 @@ function Report({ report }: { report: AuditReport }) {
 
 function Tally({ status, count, label }: { status: AuditStatus; count: number; label: string }) {
   return (
-    <span className={cn("flex items-center gap-1.5", count === 0 && "opacity-40")}>
+    <span className={cn("flex items-center gap-1.5", count === 0 && "opacity-60")}>
       <span className={cn("size-1.5 rounded-full", STATUS[status].dot)} />
-      <span className="font-semibold tabular-nums">{count}</span>
+      <span className={cn("font-mono font-semibold tabular-nums", STATUS[status].ink)}>{count}</span>
       <span className="text-muted-foreground">{label}</span>
     </span>
   );
@@ -119,7 +122,8 @@ function CheckRow({ check }: { check: AuditCheck }) {
         type="button"
         disabled={!expandable}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-start gap-3 text-left outline-none disabled:cursor-default"
+        className="flex w-full items-start gap-3 rounded-sm text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-default"
+        aria-expanded={expandable ? open : undefined}
       >
         <span className={cn("mt-0.5 shrink-0 [&>svg]:size-4", style.ink)}>{style.icon}</span>
         <span className="flex min-w-0 flex-1 flex-col">
@@ -198,7 +202,7 @@ function MetricBar({ metric }: { metric: AuditMetric }) {
         <span
           className={cn(
             "absolute inset-y-0 left-0 rounded-full",
-            ok ? "bg-primary" : "bg-destructive",
+            ok ? "bg-success" : "bg-destructive",
           )}
           style={{ width: `${Math.min(metric.value, 100)}%` }}
         />

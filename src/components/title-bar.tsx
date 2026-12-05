@@ -14,13 +14,13 @@ export function TitleBar({ app, onOpenSettings }: { app: Installer; onOpenSettin
     <header
       data-tauri-drag-region
       className={cn(
-        "flex h-12 shrink-0 items-center gap-1 bg-background pr-3",
-        isMac ? "pl-[80px]" : "pl-3",
+        "flex h-14 shrink-0 items-center gap-1.5 pr-4",
+        isMac ? "pl-[80px]" : "pl-4",
       )}
     >
-      <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2">
-        <img src="/app-icon.png" alt="" className="pointer-events-none size-5" draggable={false} />
-        <span data-tauri-drag-region className="truncate text-body font-semibold">
+      <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2.5">
+        <img src="/app-icon.png" alt="" className="pointer-events-none size-8" draggable={false} />
+        <span data-tauri-drag-region className="truncate text-title font-semibold tracking-tight">
           AAB Installer
         </span>
       </div>

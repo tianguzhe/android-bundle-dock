@@ -32,7 +32,6 @@ export function StepBadge({
   );
 }
 
-/** One functional zone: a white panel on the tinted canvas; tone, not lines, separates zones. */
 export function Panel({
   className,
   children,
@@ -41,7 +40,7 @@ export function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <section className={cn("flex flex-col rounded-xl bg-card", className)}>
+    <section className={cn("app-panel flex flex-col rounded-xl border bg-card", className)}>
       {children}
     </section>
   );
@@ -99,7 +98,7 @@ export function IconTile({
   return (
     <span
       className={cn(
-        "flex size-11 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground [&_svg]:size-5",
+        "icon-tile flex size-11 shrink-0 items-center justify-center rounded-md border bg-secondary text-accent-ink [&_svg]:size-5",
         className,
       )}
     >

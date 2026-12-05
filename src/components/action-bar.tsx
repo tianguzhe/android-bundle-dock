@@ -22,8 +22,8 @@ export function ActionBar({ app }: { app: Installer }) {
       ) : (
         <div className="grid grid-cols-[auto_1fr] gap-3">
           <Button
-            variant="secondary"
-            className="h-14 rounded-lg px-5"
+            variant="outline"
+            className="h-14 rounded-lg bg-card px-4 hover:bg-secondary"
             disabled={blocked}
             onClick={() => app.requestInstall(false)}
           >
@@ -34,7 +34,7 @@ export function ActionBar({ app }: { app: Installer }) {
             {/* Wrapper keeps the tooltip working while the button is disabled. */}
             <span className="flex">
               <Button
-                className="h-14 w-full rounded-lg text-title font-semibold shadow-md shadow-primary/30 disabled:shadow-none"
+                className="install-primary h-14 w-full rounded-lg text-title font-semibold"
                 disabled={blocked}
                 onClick={() => app.requestInstall(true)}
               >
