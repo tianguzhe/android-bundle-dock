@@ -1,12 +1,7 @@
-import {
-  ArrowDownToLineIcon,
-  CopyIcon,
-  DownloadIcon,
-  SquareTerminalIcon,
-  Trash2Icon,
-} from "lucide-react";
+import { ArrowDownToLineIcon, CopyIcon, DownloadIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 
+import { PaneHeader } from "@/components/panel-tabs";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import type { Installer } from "@/hooks/use-installer";
@@ -16,7 +11,7 @@ import { cn } from "@/lib/utils";
 /** Distance from the bottom (px) within which new lines keep the view pinned. */
 const PIN_THRESHOLD = 48;
 
-export function LogPanel({ app }: { app: Installer }) {
+export function LogPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
   const { logs } = app;
   const viewport = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -37,35 +32,30 @@ export function LogPanel({ app }: { app: Installer }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-card shadow-sm">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b px-4">
-        <SquareTerminalIcon className="size-4 text-muted-foreground" />
-        <span className="font-semibold">日志</span>
-        {hasLogs && (
-          <span className="rounded-full bg-muted px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-            {logs.length}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <PaneHeader
+        tabs={tabs}
+        actions={
+          <span className="-mr-2 flex items-center gap-0.5">
+            <Action label="跳到最新" disabled={!hasLogs} onClick={scrollToEnd}>
+              <ArrowDownToLineIcon />
+            </Action>
+            <Action label="复制日志" disabled={!hasLogs} onClick={app.copyLogs}>
+              <CopyIcon />
+            </Action>
+            <Action
+              label="导出日志"
+              disabled={!hasLogs || app.filePending || app.settingsPending}
+              onClick={app.exportLogs}
+            >
+              <DownloadIcon />
+            </Action>
+            <Action label="清空日志" disabled={!hasLogs || app.busy} onClick={app.clearLogs}>
+              <Trash2Icon />
+            </Action>
           </span>
-        )}
-        <div className="ml-auto flex items-center gap-0.5">
-          <Action label="跳到最新" disabled={!hasLogs} onClick={scrollToEnd}>
-            <ArrowDownToLineIcon />
-          </Action>
-          <Action label="复制日志" disabled={!hasLogs} onClick={app.copyLogs}>
-            <CopyIcon />
-          </Action>
-          <Action
-            label="导出日志"
-            disabled={!hasLogs || app.filePending || app.settingsPending}
-            onClick={app.exportLogs}
-          >
-            <DownloadIcon />
-          </Action>
-          <Action label="清空日志" disabled={!hasLogs || app.busy} onClick={app.clearLogs}>
-            <Trash2Icon />
-          </Action>
-        </div>
-      </div>
-
+        }
+      />
       <div
         ref={viewport}
         data-allow-context-menu
@@ -74,20 +64,20 @@ export function LogPanel({ app }: { app: Installer }) {
           pinned.current =
             element.scrollHeight - element.scrollTop - element.clientHeight < PIN_THRESHOLD;
         }}
-        className="min-h-0 flex-1 overflow-auto bg-console font-mono text-xs leading-[1.7] text-console-foreground select-text"
+        className="min-h-0 flex-1 overflow-auto bg-console font-mono text-small text-console-foreground select-text"
       >
         {hasLogs ? (
-          <div className="px-4 py-3">
+          <div className="py-3">
             {logs.map((line, index) => (
               <div
                 // Lines are append-only, so the index is a stable identity.
                 key={index}
                 className={cn(
-                  "flex gap-3 whitespace-pre-wrap break-all",
-                  isErrorLine(line) && "text-red-400",
+                  "flex gap-4 px-5 whitespace-pre-wrap break-all",
+                  isErrorLine(line) && "bg-destructive/8 text-destructive",
                 )}
               >
-                <span className="w-6 shrink-0 text-right text-console-foreground/30 tabular-nums select-none">
+                <span className="w-7 shrink-0 text-right text-muted-foreground/50 select-none">
                   {index + 1}
                 </span>
                 <span className="min-w-0">{line}</span>
@@ -95,9 +85,11 @@ export function LogPanel({ app }: { app: Installer }) {
             ))}
           </div>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-3 font-sans text-console-foreground/45 select-none">
-            <SquareTerminalIcon className="size-8 stroke-[1.25]" />
-            <span className="text-[13px]">开始安装后，这里会实时显示日志</span>
+          <div className="flex h-full flex-col items-center justify-center gap-1 font-sans select-none">
+            <span className="text-body font-medium text-foreground">还没有日志</span>
+            <span className="text-small text-muted-foreground">
+              开始安装后，bundletool 和 adb 的输出会实时显示在这里
+            </span>
           </div>
         )}
       </div>

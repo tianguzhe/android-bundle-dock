@@ -28,6 +28,8 @@ export interface Bundle {
   sizeLabel: string;
   package: string | null;
   version: string | null;
+  versionCode: string | null;
+  appName: string | null;
   savedSigning: Signing | null;
 }
 
@@ -59,7 +61,20 @@ export interface ScanResult {
   devices: DeviceList;
 }
 
-export type Comparison = "match" | "mismatch" | "unsigned";
+export type Verdict = "match" | "mismatch" | "unsigned";
+
+export interface Certificate {
+  owner: string | null;
+  /** Upper-case hex without separators. */
+  sha256: string;
+}
+
+export interface Comparison {
+  verdict: Verdict;
+  keystore: Certificate;
+  /** One leaf certificate per AAB signer; empty when the AAB is unsigned. */
+  bundle: Certificate[];
+}
 
 export type Stage =
   | "idle"
@@ -90,4 +105,31 @@ export interface InstallRequest {
   mode: SigningMode;
   signing: Signing;
   removeMapping: boolean;
+}
+
+export type AuditStatus = "pass" | "warn" | "fail" | "info";
+
+export interface AuditMetric {
+  label: string;
+  value: number;
+  threshold: number;
+}
+
+export interface AuditItem {
+  label: string;
+  detail: string;
+  status: AuditStatus;
+}
+
+export interface AuditCheck {
+  id: string;
+  title: string;
+  status: AuditStatus;
+  summary: string;
+  metrics: AuditMetric[];
+  items: AuditItem[];
+}
+
+export interface AuditReport {
+  checks: AuditCheck[];
 }

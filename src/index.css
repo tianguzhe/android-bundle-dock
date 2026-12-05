@@ -1,74 +1,116 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* Android 16 / Material 3 Expressive typeface; weight + width axes. */
+@import "@fontsource-variable/google-sans-flex/wdth.css";
+/* Android Studio's editor face; used only for code identifiers and logs. */
+@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:is(.dark *));
 
-/* Design tokens follow the shadcn/ui naming so generated components work
-   unchanged; success/warning are app-specific additions. */
+/*
+ * Material 3 Expressive, seeded from Android green (#3DDC84).
+ *
+ * Hierarchy comes from tone, not shadows: a tinted canvas
+ * (surface-container) holds white panels (surface-container-lowest);
+ * fields and selections use the higher containers.
+ *
+ * Token names follow shadcn/ui so its primitives keep working; the
+ * comments give the Material role each one plays.
+ */
 :root {
-  --radius: 0.75rem;
-  --background: oklch(0.975 0.002 264);
-  --foreground: oklch(0.2 0.01 264);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.01 264);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.01 264);
-  --primary: oklch(0.56 0.2 258);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.955 0.004 264);
-  --secondary-foreground: oklch(0.25 0.01 264);
-  --muted: oklch(0.955 0.004 264);
-  --muted-foreground: oklch(0.52 0.012 264);
-  --accent: oklch(0.95 0.025 258);
-  --accent-foreground: oklch(0.45 0.18 258);
-  --destructive: oklch(0.56 0.2 25);
-  --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.6 0.15 150);
-  --warning: oklch(0.72 0.15 70);
-  --border: oklch(0.915 0.005 264);
-  --input: oklch(0.89 0.006 264);
-  --ring: oklch(0.56 0.2 258 / 45%);
-  --sidebar: oklch(0.965 0.003 264);
-  --console: oklch(0.21 0.008 264);
-  --console-foreground: oklch(0.88 0.006 264);
+  --background: #e8eee6; /* surface-container: window canvas */
+  --card: #ffffff; /* surface-container-lowest: panels */
+  --muted: #eef3eb; /* surface-container-high: filled fields, rows */
+  --foreground: #181d18; /* on-surface */
+  --muted-foreground: #424942; /* on-surface-variant */
+  --border: #dde4da; /* outline-variant, softened for dividers */
+  --input: #727970; /* outline: outlined buttons and chips */
+
+  --primary: #3ddc84; /* Android green, used as primary-container */
+  --primary-foreground: #00210e;
+  --accent-ink: #006d3b; /* primary (tone 40): green text and focus */
+  --accent: #c2f2d2; /* primary-container tint for hovers and drops */
+  --accent-foreground: #00210e;
+  --secondary: #d3e8d5; /* secondary-container: selected segments, chips */
+  --secondary-foreground: #0e2015;
+
+  --popover: #f6fbf3;
+  --popover-foreground: #181d18;
+  --card-foreground: #181d18;
+
+  --success: #006d3b;
+  --warning: #7d5700;
+  --warning-container: #ffdea6;
+  --destructive: #ba1a1a;
+  --destructive-container: #ffdad6;
+  --destructive-foreground: #ffffff;
+  --ring: rgb(0 109 59 / 40%);
+
+  --console: #f3f7f1;
+  --console-foreground: #2a312b;
 }
 
 .dark {
-  --background: oklch(0.17 0.005 264);
-  --foreground: oklch(0.95 0.004 264);
-  --card: oklch(0.215 0.006 264);
-  --card-foreground: oklch(0.95 0.004 264);
-  --popover: oklch(0.235 0.006 264);
-  --popover-foreground: oklch(0.95 0.004 264);
-  --primary: oklch(0.64 0.18 258);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.27 0.007 264);
-  --secondary-foreground: oklch(0.93 0.004 264);
-  --muted: oklch(0.26 0.006 264);
-  --muted-foreground: oklch(0.7 0.01 264);
-  --accent: oklch(0.3 0.05 258);
-  --accent-foreground: oklch(0.8 0.1 258);
-  --destructive: oklch(0.68 0.19 25);
-  --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.72 0.15 150);
-  --warning: oklch(0.8 0.14 75);
-  --border: oklch(0.3 0.007 264);
-  --input: oklch(0.34 0.008 264);
-  --ring: oklch(0.64 0.18 258 / 50%);
-  --sidebar: oklch(0.19 0.005 264);
-  --console: oklch(0.145 0.005 264);
-  --console-foreground: oklch(0.86 0.006 264);
+  --background: #0f1510;
+  --card: #1b211c;
+  --muted: #252b26;
+  --foreground: #dfe4dc;
+  --muted-foreground: #c1c9bf;
+  --border: #2f3630;
+  --input: #8b938a;
+
+  --primary: #3ddc84;
+  --primary-foreground: #00210e;
+  --accent-ink: #6bdf95;
+  --accent: #00522b;
+  --accent-foreground: #9ef5b8;
+  --secondary: #374b3c;
+  --secondary-foreground: #d3e8d5;
+
+  --popover: #252b26;
+  --popover-foreground: #dfe4dc;
+  --card-foreground: #dfe4dc;
+
+  --success: #6bdf95;
+  --warning: #f5bd4f;
+  --warning-container: #5e4100;
+  --destructive: #ffb4ab;
+  --destructive-container: #93000a;
+  --destructive-foreground: #690005;
+  --ring: rgb(107 223 149 / 45%);
+
+  --console: #141a15;
+  --console-foreground: #c9d1c7;
 }
 
 @theme inline {
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI Variable Text",
-    "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, monospace;
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+    "Google Sans Flex Variable", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono:
+    "JetBrains Mono Variable", "PingFang SC", "Microsoft YaHei UI", ui-monospace, monospace;
+
+  /* Type scale, ~1.2 ratio around a 13px desktop body size. */
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-small: 12px;
+  --text-small--line-height: 18px;
+  --text-body: 13px;
+  --text-body--line-height: 20px;
+  --text-title: 15px;
+  --text-title--line-height: 22px;
+  --text-headline: 22px;
+  --text-headline--line-height: 28px;
+  --text-display: 40px;
+  --text-display--line-height: 44px;
+
+  /* M3 Expressive shape scale: fields 12, blocks 16, panels 24, dialogs 28. */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-2xl: 28px;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -77,6 +119,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-accent-ink: var(--accent-ink);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -84,15 +127,24 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-container: var(--destructive-container);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-warning-container: var(--warning-container);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
   --color-console: var(--console);
   --color-console-foreground: var(--console-foreground);
+
+  --animate-wave: wave 1s linear infinite;
+  --animate-spin-slow: spin 8s linear infinite;
+  @keyframes wave {
+    to {
+      mask-position-x: 24px;
+    }
+  }
 }
 
 @layer base {
@@ -105,10 +157,8 @@
     @apply h-full;
   }
   body {
-    @apply bg-background text-foreground font-sans text-[13px] antialiased select-none;
-    /* Desktop apps do not rubber-band or show the web context menu chrome. */
+    @apply bg-background font-sans text-body text-foreground antialiased select-none;
     overscroll-behavior: none;
-    -webkit-font-smoothing: antialiased;
   }
   input,
   textarea {
@@ -125,5 +175,13 @@
   }
   ::-webkit-scrollbar-track {
     background: transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }

@@ -8,12 +8,31 @@ use crate::{
     settings::Signing,
 };
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Comparison {
+pub enum Verdict {
     Match,
     Mismatch,
     Unsigned,
+}
+
+/// The identifying fields of a leaf certificate as printed by keytool.
+/// Only the fingerprint decides a match; the owner helps users tell keys apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Certificate {
+    pub owner: Option<String>,
+    /// Upper-case hex without separators.
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub verdict: Verdict,
+    pub keystore: Certificate,
+    /// One leaf certificate per AAB signer; empty when the AAB is unsigned.
+    pub bundle: Vec<Certificate>,
 }
 
 pub fn compare(
@@ -39,7 +58,7 @@ pub fn compare(
             .any(|line| line.trim() == "Entry type: PrivateKeyEntry"),
         "所选别名不含签名私钥"
     );
-    let selected = leaf_fingerprint(&entry).context("无法读取 Keystore 证书的 SHA-256 指纹")?;
+    let selected = leaf_certificate(&entry).context("无法读取 Keystore 证书的 SHA-256 指纹")?;
 
     let mut verify = jdk_command(jarsigner);
     verify.arg("-verify").arg(aab);
@@ -48,7 +67,11 @@ pub fn compare(
         .lines()
         .any(|line| line.trim() == "jar is unsigned.")
     {
-        return Ok(Comparison::Unsigned);
+        return Ok(Comparison {
+            verdict: Verdict::Unsigned,
+            keystore: selected,
+            bundle: Vec::new(),
+        });
     }
     ensure!(
         verification
@@ -58,10 +81,17 @@ pub fn compare(
         "AAB 的签名无法覆盖整个文件"
     );
 
-    let mut print = jdk_command(keytool);
-    print.args(["-printcert", "-jarfile"]).arg(aab);
-    let certificate = capture(print, "无法读取 AAB 的签名证书", cancel, &[])?;
-    compare_signers(&certificate, &selected)
+    let bundle = bundle_signers(aab, keytool, cancel)?;
+    let verdict = if bundle.iter().all(|signer| signer.sha256 == selected.sha256) {
+        Verdict::Match
+    } else {
+        Verdict::Mismatch
+    };
+    Ok(Comparison {
+        verdict,
+        keystore: selected,
+        bundle,
+    })
 }
 
 /// Lists the aliases that can sign, i.e. entries holding a private key.
@@ -96,37 +126,58 @@ fn private_key_aliases(output: &str) -> Vec<String> {
     aliases
 }
 
-fn compare_signers(output: &str, selected: &str) -> Result<Comparison> {
-    let mut fingerprints = output
-        .split("Signer #")
-        .skip(1)
-        .map(|signer| leaf_fingerprint(signer).context("无法读取 AAB 签名者的 SHA-256 指纹"));
-    let first = fingerprints.next().context("AAB 中没有签名者证书")??;
-    let mut matched = first == selected;
-    for fingerprint in fingerprints {
-        matched &= fingerprint? == selected;
-    }
-    Ok(if matched {
-        Comparison::Match
-    } else {
-        Comparison::Mismatch
-    })
+/// Leaf certificate of every AAB signer, without verifying the signature.
+pub fn bundle_signers(
+    aab: &Path,
+    keytool: &Path,
+    cancel: &Cancellation,
+) -> Result<Vec<Certificate>> {
+    let mut print = jdk_command(keytool);
+    print.args(["-printcert", "-jarfile"]).arg(aab);
+    signer_certificates(&capture(print, "无法读取 AAB 的签名证书", cancel, &[])?)
 }
 
-fn leaf_fingerprint(section: &str) -> Option<String> {
-    section
+fn signer_certificates(output: &str) -> Result<Vec<Certificate>> {
+    let signers = output
+        .split("Signer #")
+        .skip(1)
+        .map(|signer| leaf_certificate(signer).context("无法读取 AAB 签名者的 SHA-256 指纹"))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(!signers.is_empty(), "AAB 中没有签名者证书");
+    Ok(signers)
+}
+
+/// Parses the first certificate of a chain. keytool prints the chain leaf
+/// first, so everything before the second certificate header belongs to it.
+fn leaf_certificate(section: &str) -> Option<Certificate> {
+    let mut owner = None;
+    let mut sha256 = None;
+    for line in section
         .lines()
         .map(str::trim)
         .take_while(|line| *line != "Certificate #2:" && *line != "Certificate[2]:")
-        .find_map(|line| {
-            let (label, value) = line.split_once(':')?;
-            if label != "SHA256" && label != "SHA-256" {
-                return None;
+    {
+        let Some((label, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match label {
+            "Owner" => {
+                owner.get_or_insert_with(|| value.to_owned());
             }
-            let fingerprint: String = value.trim().chars().filter(|&c| c != ':').collect();
-            (fingerprint.len() == 64 && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()))
-                .then(|| fingerprint.to_ascii_uppercase())
-        })
+            "SHA256" | "SHA-256" => {
+                let hex: String = value.chars().filter(|&c| c != ':').collect();
+                if hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    sha256.get_or_insert(hex.to_ascii_uppercase());
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(Certificate {
+        owner,
+        sha256: sha256?,
+    })
 }
 
 fn jdk_command(path: &Path) -> Command {
@@ -175,22 +226,55 @@ Entry type: PrivateKeyEntry
         assert_eq!(private_key_aliases(output), ["upload", "release key"]);
     }
 
+    fn hex(digit: char) -> String {
+        std::iter::repeat_n(digit, 64).collect()
+    }
+
+    fn colon_hex(digit: char) -> String {
+        vec![format!("{digit}{digit}"); 32].join(":")
+    }
+
     #[test]
-    fn compares_the_leaf_of_every_signer() -> Result<()> {
-        let selected = "A".repeat(64);
-        let other = "B".repeat(64);
-        let first = format!(
-            "Signer #1:\nCertificate #1:\n SHA256: {selected}\nCertificate #2:\n SHA256: {other}\n"
+    fn parses_leaf_certificate_details() {
+        let entry = format!(
+            "Alias name: upload\n\
+             Entry type: PrivateKeyEntry\n\
+             Certificate[1]:\n\
+             Owner: CN=Upload, O=Example\n\
+             Issuer: CN=Example CA\n\
+             Serial number: 1\n\
+             Valid from: Mon Jan 01 00:00:00 UTC 2024 until: Fri Jan 01 00:00:00 UTC 2049\n\
+             \t SHA256: {}\n\
+             Certificate[2]:\n\
+             Owner: CN=Example CA\n\
+             \t SHA256: {}\n",
+            colon_hex('a'),
+            colon_hex('b'),
         );
-        assert!(matches!(
-            compare_signers(&first, &selected)?,
-            Comparison::Match
-        ));
-        let multiple = format!("{first}Signer #2:\nCertificate #1:\n SHA256: {other}\n");
-        assert!(matches!(
-            compare_signers(&multiple, &selected)?,
-            Comparison::Mismatch
-        ));
+        assert_eq!(
+            leaf_certificate(&entry),
+            Some(Certificate {
+                owner: Some("CN=Upload, O=Example".into()),
+                sha256: hex('A'),
+            })
+        );
+    }
+
+    #[test]
+    fn reads_the_leaf_of_every_signer() -> Result<()> {
+        let output = format!(
+            "Signer #1:\nCertificate #1:\nOwner: CN=One\n SHA256: {}\nCertificate #2:\n SHA256: {}\n\
+             Signer #2:\nCertificate #1:\nOwner: CN=Two\n SHA256: {}\n",
+            hex('A'),
+            hex('C'),
+            hex('B'),
+        );
+        let signers = signer_certificates(&output)?;
+        assert_eq!(signers.len(), 2);
+        assert_eq!(signers[0].owner.as_deref(), Some("CN=One"));
+        assert_eq!(signers[0].sha256, hex('A'));
+        assert_eq!(signers[1].sha256, hex('B'));
+        assert!(signer_certificates("no signers").is_err());
         Ok(())
     }
 }

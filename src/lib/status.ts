@@ -1,4 +1,4 @@
-import type { Bundle, Device, Progress, SigningMode, Stage } from "./types";
+import type { AuditReport, AuditStatus, Bundle, Device, Progress, SigningMode, Stage } from "./types";
 
 export const IDLE: Progress = { stage: "idle", label: "等待安装", percent: 0 };
 export const INSPECTING: Progress = { stage: "inspecting", label: "正在读取 AAB…", percent: 20 };
@@ -26,12 +26,19 @@ export function phaseOf(stage: Stage): number {
   }
 }
 
-/** "package · version  →  device", or null before a bundle is loaded. */
+/** Version as Play Console shows it: "versionName (versionCode)". */
+export function versionLabel(bundle: Bundle): string | null {
+  if (!bundle.version) return bundle.versionCode;
+  return bundle.versionCode ? `${bundle.version} (${bundle.versionCode})` : bundle.version;
+}
+
+/** "App 1.2.0 (12)，目标 Device", or null before a bundle is loaded. */
 export function summarize(bundle: Bundle | null, device: Device | null): string | null {
   if (!bundle) return null;
-  let text = bundle.package ?? bundle.name;
-  if (bundle.version) text += ` · ${bundle.version}`;
-  if (device) text += `  →  ${device.name}`;
+  const version = versionLabel(bundle);
+  let text = bundle.appName ?? bundle.package ?? bundle.name;
+  if (version) text += ` ${version}`;
+  if (device) text += `，目标 ${device.name}`;
   return text;
 }
 
@@ -87,9 +94,10 @@ export function deriveStatus(input: StatusInput): Status {
   const hint = "完成左侧步骤后即可开始安装";
   if (input.filePending) return { tone: "neutral", title: "正在选择文件", detail: hint };
   if (!input.hasBundle) return { tone: "neutral", title: "请选择 AAB 文件", detail: hint };
-  if (input.scanning) return { tone: "neutral", title: "正在检测目标设备", detail: hint };
+  const deviceHint = "在右上角选择目标设备";
+  if (input.scanning) return { tone: "neutral", title: "正在检测目标设备", detail: deviceHint };
   if (!input.hasDevice) {
-    return { tone: "neutral", title: "请连接并选择已授权的设备", detail: hint };
+    return { tone: "neutral", title: "请连接并选择已授权的设备", detail: deviceHint };
   }
   return { tone: "ready", title: "准备就绪", detail: input.summary };
 }
@@ -112,4 +120,16 @@ export function isErrorLine(line: string): boolean {
 export function resolveAlias(current: string, aliases: string[]): string {
   if (aliases.includes(current)) return current;
   return aliases.length === 1 ? aliases[0] : "";
+}
+
+/** "AABB…" → "AA:BB:…", the notation keytool and Play Console use. */
+export function formatFingerprint(hex: string): string {
+  return hex.match(/.{1,2}/g)?.join(":") ?? hex;
+}
+
+/** Number of checks per status, for the tab badge and report summary. */
+export function countAudit(report: AuditReport): Record<AuditStatus, number> {
+  const counts: Record<AuditStatus, number> = { fail: 0, warn: 0, pass: 0, info: 0 };
+  for (const check of report.checks) counts[check.status] += 1;
+  return counts;
 }

@@ -12,6 +12,9 @@ use zip::{ZipArchive, ZipWriter};
 use crate::process::Cancellation;
 
 const MANIFEST: &str = "base/manifest/AndroidManifest.xml";
+const RESOURCES: &str = "base/resources.pb";
+/// Resource tables of large apps run to tens of MB; anything bigger is not a real table.
+const MAX_RESOURCES_SIZE: u64 = 256 * 1024 * 1024;
 const MAX_MANIFEST_SIZE: u64 = 32 * 1024 * 1024;
 const MAPPING: &str = "BUNDLE-METADATA/com.android.tools.build.obfuscation";
 
@@ -20,6 +23,9 @@ pub struct Bundle {
     pub size: u64,
     pub package: Option<String>,
     pub version: Option<String>,
+    pub version_code: Option<String>,
+    /// `android:label` of the application, resolved from the resource table.
+    pub app_name: Option<String>,
 }
 
 impl Bundle {
@@ -51,25 +57,21 @@ pub fn inspect(path: PathBuf) -> Result<Bundle> {
     ensure!(size > 0, "AAB 文件为空");
     let mut archive =
         ZipArchive::new(BufReader::new(file)).context("文件不是有效的 ZIP/AAB 文件")?;
-    let manifest = archive
-        .by_name(MANIFEST)
-        .context("AAB 缺少 base/manifest/AndroidManifest.xml")?;
-    let mut bytes = Vec::new();
-    manifest
-        .take(MAX_MANIFEST_SIZE + 1)
-        .read_to_end(&mut bytes)
-        .context("无法读取 AndroidManifest.xml")?;
-    ensure!(!bytes.is_empty(), "AndroidManifest.xml 为空");
-    ensure!(
-        bytes.len() as u64 <= MAX_MANIFEST_SIZE,
-        "AndroidManifest.xml 过大"
-    );
+    let bytes = read_manifest_bytes(&mut archive)?;
     let metadata = read_manifest(&bytes).context("无法解析 AndroidManifest.xml")?;
+    // The app name is a display nicety: a missing or unreadable resource
+    // table must not block installing, so failures fall back to no name.
+    let app_name = metadata.label.or_else(|| {
+        let id = metadata.label_resource?;
+        read_resource_table(&mut archive).ok()?.string(id)
+    });
     Ok(Bundle {
         path,
         size,
         package: metadata.package,
         version: metadata.version,
+        version_code: metadata.version_code,
+        app_name,
     })
 }
 
@@ -101,6 +103,10 @@ pub fn remove_mapping(source: &Path, destination: &Path, cancel: &Cancellation) 
 struct Metadata {
     package: Option<String>,
     version: Option<String>,
+    version_code: Option<String>,
+    label: Option<String>,
+    /// Resource id when `android:label` points at a string resource.
+    label_resource: Option<u32>,
 }
 
 // aapt2 Resources.proto. Only fields used by the manifest reader are declared.
@@ -116,6 +122,8 @@ struct XmlElement {
     name: String,
     #[prost(message, repeated, tag = "4")]
     attributes: Vec<XmlAttribute>,
+    #[prost(message, repeated, tag = "5")]
+    children: Vec<XmlNode>,
 }
 
 #[derive(Message)]
@@ -129,17 +137,271 @@ struct XmlAttribute {
 }
 
 #[derive(Message)]
+struct Reference {
+    #[prost(uint32, tag = "2")]
+    id: u32,
+}
+
+#[derive(Message)]
 struct CompiledItem {
+    #[prost(message, optional, tag = "1")]
+    reference: Option<Reference>,
     #[prost(message, optional, tag = "2")]
     string: Option<CompiledString>,
     #[prost(message, optional, tag = "3")]
     raw_string: Option<CompiledString>,
+    #[prost(message, optional, tag = "7")]
+    primitive: Option<Primitive>,
+}
+
+/// `Primitive` is a oneof in Resources.proto; optional fields decode the
+/// same wire format and only the variants the audit reads are declared.
+#[derive(Message)]
+struct Primitive {
+    #[prost(int32, optional, tag = "6")]
+    int_decimal: Option<i32>,
+    #[prost(uint32, optional, tag = "7")]
+    int_hexadecimal: Option<u32>,
+    #[prost(bool, optional, tag = "8")]
+    boolean: Option<bool>,
+}
+
+impl XmlAttribute {
+    /// Source text when aapt2 kept it, otherwise the compiled value.
+    fn text(&self) -> Option<String> {
+        if !self.value.is_empty() {
+            return Some(self.value.clone());
+        }
+        let item = self.compiled_item.as_ref()?;
+        if let Some(string) = item.string.as_ref().or(item.raw_string.as_ref()) {
+            return Some(string.value.clone());
+        }
+        let primitive = item.primitive.as_ref()?;
+        primitive
+            .int_decimal
+            .map(|value| value.to_string())
+            .or_else(|| primitive.int_hexadecimal.map(|value| value.to_string()))
+            .or_else(|| primitive.boolean.map(|value| value.to_string()))
+    }
+}
+
+/// Owned view of a manifest element for the pre-submission audit.
+#[derive(Debug, Default)]
+pub struct ManifestNode {
+    pub name: String,
+    attributes: Vec<(String, String)>,
+    /// Attributes compiled to resource references, e.g. `@string/app_name`.
+    references: Vec<(String, u32)>,
+    pub children: Vec<ManifestNode>,
+}
+
+impl ManifestNode {
+    #[cfg(test)]
+    pub fn new(name: &str, attributes: &[(&str, &str)], children: Vec<ManifestNode>) -> Self {
+        Self {
+            name: name.into(),
+            attributes: attributes
+                .iter()
+                .map(|(key, value)| ((*key).into(), (*value).into()))
+                .collect(),
+            references: Vec::new(),
+            children,
+        }
+    }
+
+    /// Looks up an attribute by local name (namespace prefixes are not stored).
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn reference(&self, name: &str) -> Option<u32> {
+        self.references
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, id)| *id)
+    }
+
+    pub fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a ManifestNode> {
+        self.children.iter().filter(move |child| child.name == name)
+    }
+}
+
+impl From<XmlElement> for ManifestNode {
+    fn from(element: XmlElement) -> Self {
+        Self {
+            attributes: element
+                .attributes
+                .iter()
+                .filter_map(|attribute| Some((attribute.name.clone(), attribute.text()?)))
+                .collect(),
+            references: element
+                .attributes
+                .iter()
+                .filter_map(|attribute| {
+                    let id = attribute.compiled_item.as_ref()?.reference.as_ref()?.id;
+                    (id != 0).then(|| (attribute.name.clone(), id))
+                })
+                .collect(),
+            name: element.name,
+            children: element
+                .children
+                .into_iter()
+                .filter_map(|node| node.element.map(Self::from))
+                .collect(),
+        }
+    }
+}
+
+/// Parses the full manifest tree. Bundles always store the aapt2 protobuf
+/// form, so the text and binary fallbacks of `read_manifest` are not needed.
+pub fn read_manifest_tree(bytes: &[u8]) -> Result<ManifestNode> {
+    let manifest = XmlNode::decode(bytes)?
+        .element
+        .context("缺少 manifest 节点")?;
+    ensure!(manifest.name == "manifest", "缺少 manifest 节点");
+    Ok(manifest.into())
+}
+
+/// Reads `base/manifest/AndroidManifest.xml` with the same size guard as [`inspect`].
+pub fn read_manifest_bytes<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<Vec<u8>> {
+    let manifest = archive
+        .by_name(MANIFEST)
+        .context("AAB 缺少 base/manifest/AndroidManifest.xml")?;
+    let mut bytes = Vec::new();
+    manifest
+        .take(MAX_MANIFEST_SIZE + 1)
+        .read_to_end(&mut bytes)
+        .context("无法读取 AndroidManifest.xml")?;
+    ensure!(!bytes.is_empty(), "AndroidManifest.xml 为空");
+    ensure!(
+        bytes.len() as u64 <= MAX_MANIFEST_SIZE,
+        "AndroidManifest.xml 过大"
+    );
+    Ok(bytes)
 }
 
 #[derive(Message)]
 struct CompiledString {
     #[prost(string, tag = "1")]
     value: String,
+}
+
+// aapt2 Resources.proto `ResourceTable`, reduced to what resolving a
+// string resource needs.
+#[derive(Message)]
+struct ResourceTable {
+    #[prost(message, repeated, tag = "2")]
+    packages: Vec<ResourcePackage>,
+}
+
+#[derive(Message)]
+struct ResourcePackage {
+    #[prost(message, optional, tag = "1")]
+    id: Option<NumericId>,
+    #[prost(message, repeated, tag = "3")]
+    types: Vec<ResourceType>,
+}
+
+#[derive(Message)]
+struct ResourceType {
+    #[prost(message, optional, tag = "1")]
+    id: Option<NumericId>,
+    #[prost(message, repeated, tag = "3")]
+    entries: Vec<ResourceEntry>,
+}
+
+#[derive(Message)]
+struct ResourceEntry {
+    #[prost(message, optional, tag = "1")]
+    id: Option<NumericId>,
+    #[prost(message, repeated, tag = "6")]
+    values: Vec<ConfigValue>,
+}
+
+/// PackageId, TypeId and EntryId share this shape.
+#[derive(Message)]
+struct NumericId {
+    #[prost(uint32, tag = "1")]
+    id: u32,
+}
+
+#[derive(Message)]
+struct ConfigValue {
+    #[prost(message, optional, tag = "1")]
+    config: Option<Configuration>,
+    #[prost(message, optional, tag = "2")]
+    value: Option<ResourceValue>,
+}
+
+#[derive(Message)]
+struct Configuration {
+    #[prost(string, tag = "3")]
+    locale: String,
+}
+
+#[derive(Message)]
+struct ResourceValue {
+    #[prost(message, optional, tag = "4")]
+    item: Option<CompiledItem>,
+}
+
+impl ResourceTable {
+    /// Value of a string resource, preferring the default (locale-less)
+    /// configuration. Follows string-to-string aliases a few levels deep.
+    fn string(&self, id: u32) -> Option<String> {
+        let mut id = id;
+        for _ in 0..4 {
+            let item = self.item(id)?;
+            if let Some(text) = item.string.as_ref().or(item.raw_string.as_ref()) {
+                return Some(text.value.clone());
+            }
+            id = item.reference.as_ref()?.id;
+        }
+        None
+    }
+
+    fn item(&self, id: u32) -> Option<&CompiledItem> {
+        let numeric = |id: &Option<NumericId>| id.as_ref().map_or(0, |id| id.id);
+        let package = self
+            .packages
+            .iter()
+            .find(|package| numeric(&package.id) == id >> 24)?;
+        let kind = package
+            .types
+            .iter()
+            .find(|kind| numeric(&kind.id) == (id >> 16) & 0xff)?;
+        let entry = kind
+            .entries
+            .iter()
+            .find(|entry| numeric(&entry.id) == id & 0xffff)?;
+        let locale_less = |value: &&ConfigValue| {
+            value
+                .config
+                .as_ref()
+                .is_none_or(|config| config.locale.is_empty())
+        };
+        let value = entry
+            .values
+            .iter()
+            .find(locale_less)
+            .or(entry.values.first())?;
+        value.value.as_ref()?.item.as_ref()
+    }
+}
+
+fn read_resource_table<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<ResourceTable> {
+    let entry = archive.by_name(RESOURCES)?;
+    ensure!(entry.size() <= MAX_RESOURCES_SIZE, "resources.pb 过大");
+    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    entry.take(MAX_RESOURCES_SIZE).read_to_end(&mut bytes)?;
+    Ok(ResourceTable::decode(bytes.as_slice())?)
 }
 
 fn read_manifest(bytes: &[u8]) -> Result<Metadata> {
@@ -155,27 +417,18 @@ fn read_manifest(bytes: &[u8]) -> Result<Metadata> {
     if bytes.starts_with(&[3, 0, 8, 0]) {
         return binary_manifest(bytes).context("无效的二进制 XML");
     }
-    let manifest = XmlNode::decode(bytes)?
-        .element
-        .context("缺少 manifest 节点")?;
-    ensure!(manifest.name == "manifest", "缺少 manifest 节点");
-    let mut metadata = Metadata::default();
-    for attribute in manifest.attributes {
-        let value = if attribute.value.is_empty() {
-            attribute
-                .compiled_item
-                .and_then(|item| item.string.or(item.raw_string))
-                .map(|s| s.value)
-        } else {
-            Some(attribute.value)
-        };
-        match attribute.name.as_str() {
-            "package" => metadata.package = value,
-            "versionName" => metadata.version = value,
-            _ => {}
-        }
-    }
-    Ok(metadata)
+    let manifest = read_manifest_tree(bytes)?;
+    let application = manifest.children_named("application").next();
+    let owned = |value: Option<&str>| value.map(str::to_owned);
+    Ok(Metadata {
+        package: owned(manifest.attribute("package")),
+        version: owned(manifest.attribute("versionName")),
+        version_code: owned(manifest.attribute("versionCode")),
+        label_resource: application.and_then(|app| app.reference("label")),
+        // A literal label; "@string/..." source text is resolved via the id.
+        label: owned(application.and_then(|app| app.attribute("label")))
+            .filter(|label| !label.starts_with('@')),
+    })
 }
 
 fn read_text_manifest(bytes: &[u8]) -> Result<Metadata> {
@@ -333,6 +586,7 @@ mod tests {
                         compiled_item: None,
                     },
                 ],
+                children: Vec::new(),
             }),
         };
         writer.start_file(MANIFEST, zip::write::SimpleFileOptions::default())?;
@@ -358,6 +612,99 @@ mod tests {
         let archive = ZipArchive::new(File::open(output)?)?;
         assert_eq!(archive.file_names().count(), 2);
         assert!(archive.file_names().any(|name| name == "base/keep"));
+        Ok(())
+    }
+
+    fn string_value(value: &str) -> CompiledItem {
+        CompiledItem {
+            string: Some(CompiledString {
+                value: value.into(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn config(locale: &str, value: &str) -> ConfigValue {
+        ConfigValue {
+            config: Some(Configuration {
+                locale: locale.into(),
+            }),
+            value: Some(ResourceValue {
+                item: Some(string_value(value)),
+            }),
+        }
+    }
+
+    /// Mirrors `bundletool dump resources`: 0x7f130097 string/app_name.
+    fn table(values: Vec<ConfigValue>) -> ResourceTable {
+        let id = |id| Some(NumericId { id });
+        ResourceTable {
+            packages: vec![ResourcePackage {
+                id: id(0x7f),
+                types: vec![ResourceType {
+                    id: id(0x13),
+                    entries: vec![ResourceEntry {
+                        id: id(0x97),
+                        values,
+                    }],
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn resolves_string_resources_preferring_the_default_locale() {
+        let localized = table(vec![config("zh-CN", "音频"), config("", "AudioBliss")]);
+        assert_eq!(localized.string(0x7f130097).as_deref(), Some("AudioBliss"));
+        assert_eq!(localized.string(0x7f130098), None);
+        let localized_only = table(vec![config("fr", "Audio")]);
+        assert_eq!(localized_only.string(0x7f130097).as_deref(), Some("Audio"));
+    }
+
+    #[test]
+    fn reads_app_name_and_version_code() -> Result<()> {
+        let attribute = |name: &str, value: &str| XmlAttribute {
+            name: name.into(),
+            value: value.into(),
+            compiled_item: None,
+        };
+        let manifest = XmlNode {
+            element: Some(XmlElement {
+                name: "manifest".into(),
+                attributes: vec![
+                    attribute("package", "com.kstudio.khitkun"),
+                    attribute("versionName", "2.4.2"),
+                    attribute("versionCode", "1374"),
+                ],
+                children: vec![XmlNode {
+                    element: Some(XmlElement {
+                        name: "application".into(),
+                        attributes: vec![XmlAttribute {
+                            name: "label".into(),
+                            value: "@string/app_name".into(),
+                            compiled_item: Some(CompiledItem {
+                                reference: Some(Reference { id: 0x7f130097 }),
+                                ..Default::default()
+                            }),
+                        }],
+                        children: Vec::new(),
+                    }),
+                }],
+            }),
+        };
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("app.aab");
+        let mut writer = ZipWriter::new(File::create(&path)?);
+        writer.start_file(MANIFEST, zip::write::SimpleFileOptions::default())?;
+        writer.write_all(&manifest.encode_to_vec())?;
+        writer.start_file(RESOURCES, zip::write::SimpleFileOptions::default())?;
+        writer.write_all(&table(vec![config("", "AudioBliss")]).encode_to_vec())?;
+        writer.finish()?;
+
+        let bundle = inspect(path)?;
+        assert_eq!(bundle.app_name.as_deref(), Some("AudioBliss"));
+        assert_eq!(bundle.version.as_deref(), Some("2.4.2"));
+        assert_eq!(bundle.version_code.as_deref(), Some("1374"));
         Ok(())
     }
 }

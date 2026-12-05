@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { IconTile, Step } from "@/components/step";
+import { IconTile } from "@/components/step";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,13 +17,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Hint } from "@/components/ui/tooltip";
 import type { Installer } from "@/hooks/use-installer";
 import { cn } from "@/lib/utils";
 
 type Tone = "ok" | "warn" | "error" | "idle";
 
 const DOT: Record<Tone, string> = {
-  ok: "bg-success shadow-[0_0_0_3px] shadow-success/20",
+  ok: "bg-primary",
   warn: "bg-warning",
   error: "bg-destructive",
   idle: "bg-muted-foreground/40",
@@ -43,47 +44,41 @@ function describe(app: Installer): { title: string; detail: string; tone: Tone }
   return { title: "未连接设备", detail: "连接 Android 设备并开启 USB 调试", tone: "idle" };
 }
 
-export function DeviceStep({ app }: { app: Installer }) {
+/** Compact target-device switcher shown in the title bar. */
+export function DevicePicker({ app }: { app: Installer }) {
   const [open, setOpen] = useState(false);
   const { title, detail, tone } = describe(app);
   const others = app.devices.length - (app.selectedDevice ? 1 : 0);
 
   return (
-    <Step
-      number={2}
-      title="目标设备"
-      done={!!app.selectedDevice}
-      trailing={
-        others > 0 && (
-          <span className="text-xs text-muted-foreground">另有 {others} 台</span>
-        )
-      }
-    >
-      <button
-        type="button"
-        disabled={app.busy}
-        onClick={() => setOpen(true)}
-        className={cn(
-          "flex items-center gap-3 rounded-xl border bg-card p-3 text-left shadow-xs transition-colors outline-none",
-          "hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60",
-        )}
-      >
-        <IconTile className={cn(tone !== "ok" && "bg-muted text-muted-foreground")}>
-          {app.scanning ? <LoaderCircleIcon className="animate-spin" /> : <SmartphoneIcon />}
-        </IconTile>
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="truncate font-semibold">{title}</span>
-          <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-            <span className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
-            <span className={cn("truncate", tone === "ok" && "font-mono text-[11px]")}>
-              {detail}
-            </span>
-          </span>
-        </span>
-        <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
-      </button>
+    <>
+      <Hint content={others > 0 ? `${detail}（另有 ${others} 台设备）` : detail}>
+        <button
+          type="button"
+          disabled={app.busy}
+          onClick={() => setOpen(true)}
+          className={cn(
+            "flex h-8 max-w-64 min-w-0 items-center gap-2 rounded-sm border border-input bg-card pr-2 pl-3 text-small font-medium transition-colors outline-none",
+            "hover:bg-secondary focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60",
+          )}
+        >
+          {app.scanning ? (
+            <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+          ) : (
+            <SmartphoneIcon
+              className={cn(
+                "size-3.5 shrink-0",
+                tone === "ok" ? "text-foreground" : "text-muted-foreground",
+              )}
+            />
+          )}
+          <span className="truncate font-medium">{title}</span>
+          <span className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
+          <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </Hint>
       <DeviceDialog app={app} open={open} onOpenChange={setOpen} />
-    </Step>
+    </>
   );
 }
 
@@ -130,8 +125,8 @@ function DeviceDialog({
                 className={cn(
                   "flex items-center gap-3 rounded-lg border p-3 text-left transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
                   selected
-                    ? "border-primary/50 bg-accent"
-                    : "bg-card hover:bg-accent/50 disabled:opacity-55",
+                    ? "border-accent-ink bg-accent"
+                    : "bg-card hover:bg-secondary disabled:opacity-55",
                 )}
               >
                 <IconTile
@@ -143,14 +138,14 @@ function DeviceDialog({
                   <span className="truncate font-medium">{device.name}</span>
                   <span
                     className={cn(
-                      "truncate text-xs text-muted-foreground",
-                      device.ready ? "font-mono text-[11px]" : "text-warning",
+                      "truncate text-small text-muted-foreground",
+                      device.ready ? "font-mono" : "text-warning",
                     )}
                   >
                     {device.statusLabel}
                   </span>
                 </span>
-                {selected && <CheckIcon className="size-4 text-primary" />}
+                {selected && <CheckIcon className="size-4 text-accent-ink" />}
               </button>
             );
           })}
@@ -179,7 +174,7 @@ function Notice({
   return (
     <div
       className={cn(
-        "flex items-start gap-3 rounded-lg border bg-muted/50 p-3 text-[13px] leading-relaxed text-muted-foreground [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0",
+        "flex items-start gap-3 rounded-lg border bg-secondary/60 p-3 text-body text-muted-foreground [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0",
         tone === "error" && "border-destructive/30 bg-destructive/5 text-destructive",
       )}
     >

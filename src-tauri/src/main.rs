@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod aab;
+mod audit;
 mod commands;
 mod device_watch;
 mod install;
@@ -21,6 +22,7 @@ fn main() {
             commands::save_signing,
             commands::validate_signing,
             commands::inspect_bundle,
+            commands::audit_bundle,
             commands::keystore_credentials,
             commands::scan,
             commands::compare_signature,

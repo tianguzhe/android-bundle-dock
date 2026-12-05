@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   COMPLETED,
+  countAudit,
   IDLE,
   INSPECTING,
   deriveStatus,
   dropTarget,
+  formatFingerprint,
   isErrorLine,
   phaseOf,
   resolveAlias,
@@ -20,7 +22,9 @@ const bundle: Bundle = {
   name: "app.aab",
   sizeLabel: "1.0 MB",
   package: "com.example.app",
-  version: "1.2.0 (12)",
+  version: "1.2.0",
+  versionCode: "12",
+  appName: "Example",
   savedSigning: null,
 };
 
@@ -60,11 +64,14 @@ describe("summarize", () => {
   it("returns null without a bundle", () => {
     expect(summarize(null, device)).toBeNull();
   });
-  it("joins package, version and device", () => {
-    expect(summarize(bundle, device)).toBe("com.example.app · 1.2.0 (12)  →  Pixel 8");
+  it("names the app, its version and the target device", () => {
+    expect(summarize(bundle, device)).toBe("Example 1.2.0 (12)，目标 Pixel 8");
   });
-  it("falls back to the file name when the package is unknown", () => {
-    expect(summarize({ ...bundle, package: null, version: null }, null)).toBe("app.aab");
+  it("falls back to the package, then the file name", () => {
+    expect(summarize({ ...bundle, appName: null }, null)).toBe("com.example.app 1.2.0 (12)");
+    expect(
+      summarize({ ...bundle, appName: null, package: null, version: null, versionCode: null }, null),
+    ).toBe("app.aab");
   });
 });
 
@@ -114,7 +121,11 @@ describe("deriveStatus", () => {
       "请选择 AAB 文件",
     );
     expect(deriveStatus({ ...ready, scanning: true }).title).toBe("正在检测目标设备");
-    expect(deriveStatus({ ...ready, hasDevice: false }).title).toBe("请连接并选择已授权的设备");
+    expect(deriveStatus({ ...ready, hasDevice: false })).toEqual({
+      tone: "neutral",
+      title: "请连接并选择已授权的设备",
+      detail: "在右上角选择目标设备",
+    });
   });
 });
 
@@ -146,5 +157,27 @@ describe("resolveAlias", () => {
   });
   it("clears the alias for a keystore without signing keys", () => {
     expect(resolveAlias("old", [])).toBe("");
+  });
+});
+
+describe("formatFingerprint", () => {
+  it("groups hex bytes with colons", () => {
+    expect(formatFingerprint("AABBCC")).toBe("AA:BB:CC");
+  });
+});
+
+describe("countAudit", () => {
+  it("tallies checks by status", () => {
+    const check = (status: "pass" | "warn" | "fail" | "info") => ({
+      id: status,
+      title: status,
+      status,
+      summary: "",
+      metrics: [],
+      items: [],
+    });
+    expect(
+      countAudit({ checks: [check("fail"), check("pass"), check("pass"), check("info")] }),
+    ).toEqual({ fail: 1, warn: 0, pass: 2, info: 1 });
   });
 });

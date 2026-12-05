@@ -61,7 +61,7 @@ function Confirm({
     <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
       <DialogContent showClose={false} className="sm:max-w-[420px]">
         <div className="flex gap-4">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary [&_svg]:size-5">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-foreground [&_svg]:size-[18px]">
             {icon}
           </span>
           <DialogHeader className="pt-1 pr-0">

@@ -23,9 +23,11 @@ import {
   dropTarget,
   resolveAlias,
   summarize,
+  versionLabel,
 } from "@/lib/status";
 import type {
   Appearance,
+  AuditReport,
   Bundle,
   Comparison,
   Device,
@@ -44,6 +46,14 @@ export type SignatureStatus =
   | { kind: "checking" }
   | { kind: "checked"; comparison: Comparison }
   | { kind: "failed"; message: string };
+
+export type AuditState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "done"; report: AuditReport }
+  | { kind: "failed"; message: string };
+
+export type Panel = "audit" | "logs";
 
 export type AliasState =
   | { kind: "idle" }
@@ -259,16 +269,42 @@ export function useInstaller() {
     addLog(message);
   };
 
+  // ---- Pre-submission audit ---------------------------------------------
+
+  const [audit, setAudit] = useState<AuditState>({ kind: "idle" });
+  const [panel, setPanel] = useState<Panel>("logs");
+  // Only the newest audit may write state; bundles can change mid-check.
+  const auditRequest = useRef(0);
+
+  const runAudit = async (path: string) => {
+    const request = ++auditRequest.current;
+    setAudit({ kind: "loading" });
+    try {
+      const report = await api.auditBundle(path);
+      if (request === auditRequest.current) setAudit({ kind: "done", report });
+    } catch (reason) {
+      if (request === auditRequest.current) {
+        setAudit({ kind: "failed", message: api.errorMessage(reason) });
+      }
+    }
+  };
+
+  const rerunAudit = () => {
+    if (bundle) void runAudit(bundle.path);
+  };
+
   const loadBundle = async (path: string) => {
     setFilePending(true);
     setBundle(null);
+    auditRequest.current += 1;
+    setAudit({ kind: "idle" });
     setProgress(INSPECTING);
     setResult(null);
     setError(null);
     clearLogs();
     try {
       const inspected = await api.inspectBundle(path);
-      addLog(`已选择 ${inspected.name} · ${inspected.sizeLabel}`);
+      addLog(`已选择 ${inspected.name}（${inspected.sizeLabel}）`);
       if (inspected.package) addLog(`应用包名：${inspected.package}`);
       if (inspected.version) addLog(`版本：${inspected.version}`);
       if (inspected.savedSigning) {
@@ -280,6 +316,8 @@ export function useInstaller() {
       }
       setBundle(inspected);
       setProgress(IDLE);
+      setPanel("audit");
+      void runAudit(inspected.path);
     } catch (reason) {
       fail(api.errorMessage(reason));
     } finally {
@@ -454,10 +492,10 @@ export function useInstaller() {
 
   const startInstall = async (removeMapping: boolean) => {
     if (!editable || scanning || !bundle || !selectedDevice) return;
-    const resultText = [bundle.package, bundle.version, selectedDevice.name]
-      .filter(Boolean)
-      .join(" · ");
+    const version = versionLabel(bundle);
+    const resultText = `${bundle.appName ?? bundle.package ?? bundle.name}${version ? ` ${version}` : ""} 已安装到 ${selectedDevice.name}`;
     setBusy(true);
+    setPanel("logs");
     setCancelling(false);
     setProgress({ stage: "validating", label: "验证文件", percent: 10 });
     setError(null);
@@ -692,6 +730,10 @@ export function useInstaller() {
     debugConfirm,
     signingIssue,
     aliases,
+    audit,
+    panel,
+    setPanel,
+    rerunAudit,
     passwordInput,
     aliasSelect,
     // actions

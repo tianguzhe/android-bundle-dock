@@ -18,12 +18,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { type Segment, Segmented } from "@/components/ui/segmented";
 import { Hint } from "@/components/ui/tooltip";
 import type { Installer } from "@/hooks/use-installer";
 import type { Appearance } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const THEMES: { value: Appearance; label: string; icon: ReactNode }[] = [
+const THEMES: Segment<Appearance>[] = [
   { value: "system", label: "跟随系统", icon: <MonitorIcon /> },
   { value: "light", label: "浅色", icon: <SunIcon /> },
   { value: "dark", label: "深色", icon: <MoonIcon /> },
@@ -60,27 +61,14 @@ export function SettingsDialog({
           <DialogDescription>外观、工具链与本地存储。</DialogDescription>
         </DialogHeader>
 
-        <div className="-mx-5 flex max-h-[min(520px,calc(100vh-180px))] flex-col gap-5 overflow-y-auto px-5">
+        <div className="-mx-6 flex max-h-[min(520px,calc(100vh-180px))] flex-col gap-6 overflow-y-auto px-6">
           <Section title="外观">
-            <div className="grid grid-cols-3 gap-2">
-              {THEMES.map((theme) => (
-                <button
-                  key={theme.value}
-                  type="button"
-                  disabled={app.settingsPending}
-                  onClick={() => app.setTheme(theme.value)}
-                  className={cn(
-                    "flex h-16 flex-col items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring [&_svg]:size-4",
-                    app.themeMode === theme.value
-                      ? "border-primary bg-accent text-accent-foreground ring-1 ring-primary"
-                      : "bg-card text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                  )}
-                >
-                  {theme.icon}
-                  {theme.label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              value={app.themeMode}
+              segments={THEMES}
+              disabled={app.settingsPending}
+              onChange={app.setTheme}
+            />
           </Section>
 
           <Section
@@ -97,12 +85,12 @@ export function SettingsDialog({
               </Button>
             }
           >
-            <div className="overflow-hidden rounded-lg border">
+            <div className="overflow-hidden rounded-lg bg-muted">
               <div
                 className={cn(
-                  "flex items-center gap-2 border-b px-3 py-2 text-xs font-medium",
-                  tools?.ready ? "bg-success/8 text-success" : "bg-destructive/6 text-destructive",
-                  !tools && "bg-muted/50 text-muted-foreground",
+                  "flex items-center gap-2 border-b border-background px-3 py-2 text-small font-medium",
+                  tools?.ready ? "bg-accent text-accent-foreground" : "bg-destructive/8 text-destructive",
+                  !tools && "bg-secondary text-muted-foreground",
                 )}
               >
                 {tools?.ready ? (
@@ -119,7 +107,7 @@ export function SettingsDialog({
               {toolRows.map(([name, path]) => (
                 <div
                   key={name}
-                  className="flex h-8 items-center gap-3 border-b px-3 text-xs last:border-b-0"
+                  className="flex h-9 items-center gap-3 border-b border-background px-3 text-small last:border-b-0"
                 >
                   <span className="w-20 shrink-0 font-medium">{name}</span>
                   <PathText path={path ?? null} />
@@ -129,7 +117,7 @@ export function SettingsDialog({
           </Section>
 
           <Section title="存储">
-            <div className="divide-y overflow-hidden rounded-lg border">
+            <div className="divide-y divide-background overflow-hidden rounded-lg bg-muted">
               <Row
                 title="日志目录"
                 detail={<PathText path={app.settings?.logDirectory ?? null} />}
@@ -164,7 +152,7 @@ export function SettingsDialog({
             </div>
           </Section>
 
-          <div className="flex flex-col gap-1 pb-1 text-[11px] text-muted-foreground">
+          <div className="flex flex-col gap-1 pb-1 text-caption text-muted-foreground">
             <span>AAB Installer {version}</span>
             <PathText path={app.settings?.dataDirectory ?? null} />
           </div>
@@ -186,7 +174,7 @@ function Section({
   return (
     <section className="flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
-        <h3 className="text-[13px] font-semibold">{title}</h3>
+        <h3 className="text-body font-semibold">{title}</h3>
         {trailing}
       </div>
       {children}
@@ -197,8 +185,8 @@ function Section({
 function Row({ title, detail, action }: { title: string; detail: ReactNode; action: ReactNode }) {
   return (
     <div className="flex items-center gap-3 px-3 py-2.5">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs">
-        <span className="text-[13px] font-medium">{title}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-small">
+        <span className="text-body font-medium">{title}</span>
         {detail}
       </div>
       {action}
@@ -211,7 +199,7 @@ function PathText({ path }: { path: string | null }) {
   return (
     <Hint content={path}>
       <span
-        className="min-w-0 truncate font-mono text-[11px] text-muted-foreground select-text"
+        className="min-w-0 truncate font-mono text-caption text-muted-foreground select-text"
         // Long paths keep their tail (the file name) visible.
         style={{ direction: "rtl", textAlign: "left" }}
       >

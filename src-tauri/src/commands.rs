@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, async_runtime};
 
 use crate::{
-    aab, device_watch,
+    aab, audit, device_watch,
     install::{self, Event, Stage},
     process::{Cancellation, Cancelled},
     settings::{self, Appearance, Credentials, Settings, Signing, SigningMode},
@@ -152,6 +152,8 @@ pub struct BundleView {
     size_label: String,
     package: Option<String>,
     version: Option<String>,
+    version_code: Option<String>,
+    app_name: Option<String>,
     saved_signing: Option<Signing>,
 }
 
@@ -171,8 +173,20 @@ pub async fn inspect_bundle(path: PathBuf) -> CommandResult<BundleView> {
             path: bundle.path,
             package: bundle.package,
             version: bundle.version,
+            version_code: bundle.version_code,
+            app_name: bundle.app_name,
             saved_signing,
         })
+    })
+    .await
+}
+
+/// Runs the Google Play pre-submission checks on a bundle.
+#[tauri::command]
+pub async fn audit_bundle(path: PathBuf) -> CommandResult<audit::Report> {
+    blocking(move || {
+        let keytool = Toolchain::discover().keytool;
+        audit::audit(&path, keytool.as_deref(), &Cancellation::default())
     })
     .await
 }

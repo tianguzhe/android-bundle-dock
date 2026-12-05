@@ -3,27 +3,28 @@ import type * as React from "react";
 
 import { cn } from "@/lib/utils";
 
+/**
+ * Sequence marker. Only used where order is real: the input steps and
+ * the three install phases.
+ */
 export function StepBadge({
   number,
   done,
   active = false,
-  className,
 }: {
   number: number;
   done: boolean;
   active?: boolean;
-  className?: string;
 }) {
   return (
     <span
       className={cn(
-        "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums transition-colors duration-300",
+        "flex size-5 shrink-0 items-center justify-center rounded-full text-caption font-semibold transition-colors duration-300",
         done
-          ? "bg-success text-white"
+          ? "bg-primary text-primary-foreground"
           : active
-            ? "bg-primary text-primary-foreground ring-4 ring-primary/15"
-            : "border border-input bg-card text-muted-foreground",
-        className,
+            ? "bg-foreground text-background"
+            : "border border-input text-muted-foreground",
       )}
     >
       {done ? <CheckIcon className="size-3" strokeWidth={3} /> : number}
@@ -31,6 +32,37 @@ export function StepBadge({
   );
 }
 
+/** One functional zone: a white panel on the tinted canvas; tone, not lines, separates zones. */
+export function Panel({
+  className,
+  children,
+}: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={cn("flex flex-col rounded-xl bg-card", className)}>
+      {children}
+    </section>
+  );
+}
+
+/** Panel title row. */
+export function PanelHeader({
+  className,
+  children,
+}: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <header className={cn("flex h-12 shrink-0 items-center gap-2.5 px-5 pt-1", className)}>
+      {children}
+    </header>
+  );
+}
+
+/** A numbered input step in the left column. */
 export function Step({
   number,
   title,
@@ -45,18 +77,18 @@ export function Step({
   children: React.ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-2.5">
-      <header className="flex h-6 items-center gap-2.5">
+    <Panel>
+      <PanelHeader>
         <StepBadge number={number} done={done} />
-        <h2 className="text-[13px] font-semibold tracking-tight">{title}</h2>
+        <h2 className="text-title font-medium">{title}</h2>
         <div className="ml-auto flex min-w-0 items-center">{trailing}</div>
-      </header>
-      {children}
-    </section>
+      </PanelHeader>
+      <div className="flex flex-col gap-4 px-5 pt-1 pb-5">{children}</div>
+    </Panel>
   );
 }
 
-/** Rounded square holding an icon, tinted by the surrounding text colour. */
+/** Square holding an object icon (bundle, device). Neutral by default. */
 export function IconTile({
   children,
   className,
@@ -67,7 +99,7 @@ export function IconTile({
   return (
     <span
       className={cn(
-        "relative flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary/10 text-primary [&_svg]:size-5",
+        "flex size-11 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground [&_svg]:size-5",
         className,
       )}
     >

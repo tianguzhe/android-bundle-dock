@@ -13,10 +13,13 @@ import {
 } from "lucide-react";
 import { type ReactNode, type Ref, useId, useState } from "react";
 
+import { CertificateDetails } from "@/components/certificate-details";
 import { Step } from "@/components/step";
 import { Button } from "@/components/ui/button";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { type Segment, Segmented } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Hint } from "@/components/ui/tooltip";
 import type { AliasState, Installer, SignatureStatus } from "@/hooks/use-installer";
@@ -28,70 +31,35 @@ export function SigningStep({ app }: { app: Installer }) {
   const custom = app.signingMode === "custom";
   return (
     <Step
-      number={3}
+      number={2}
       title="安装签名"
       done={signingReady(app.signingMode, app.keystore, app.alias, app.password)}
-      trailing={<SignatureBadge status={app.signature} />}
+      trailing={<SignatureBadge status={app.signature} alias={app.alias.trim()} />}
     >
-      <div className="flex flex-col gap-3.5 rounded-xl border bg-card p-3.5 shadow-xs">
-        <ModeSwitch value={app.signingMode} disabled={!app.editable} onChange={app.setSigningMode} />
+      <div className="flex flex-col gap-4">
+        <Segmented
+          value={app.signingMode}
+          segments={MODES}
+          disabled={!app.editable}
+          onChange={app.setSigningMode}
+        />
         {custom ? (
           <CustomSigning app={app} />
         ) : (
-          <div className="flex gap-2.5 rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
-            <InfoIcon className="mt-px size-4 shrink-0 text-primary" />
-            <span>
-              使用本机调试密钥，首次安装时自动生成。若设备上已安装不同签名的同名应用，Android
-              会拒绝覆盖安装。
-            </span>
-          </div>
+          <p className="text-small text-muted-foreground">
+            使用本机调试密钥，首次安装时自动生成。设备上已有不同签名的同名应用时，Android
+            会拒绝覆盖安装，需要先卸载。
+          </p>
         )}
       </div>
     </Step>
   );
 }
 
-const MODES: { value: SigningMode; label: string; icon: ReactNode }[] = [
+const MODES: Segment<SigningMode>[] = [
   { value: "custom", label: "自定义 Keystore", icon: <KeyRoundIcon /> },
   { value: "debug", label: "自动调试签名", icon: <WandSparklesIcon /> },
 ];
-
-function ModeSwitch({
-  value,
-  disabled,
-  onChange,
-}: {
-  value: SigningMode;
-  disabled: boolean;
-  onChange: (mode: SigningMode) => void;
-}) {
-  return (
-    <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-      {MODES.map((mode) => {
-        const selected = mode.value === value;
-        return (
-          <button
-            key={mode.value}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            disabled={disabled}
-            onClick={() => onChange(mode.value)}
-            className={cn(
-              "flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60 [&_svg]:size-3.5",
-              selected
-                ? "bg-card text-foreground shadow-sm dark:bg-input/60 [&_svg]:text-primary"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {mode.icon}
-            {mode.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 function CustomSigning({ app }: { app: Installer }) {
   const name = app.keystore?.split(/[\\/]/).pop();
@@ -103,20 +71,22 @@ function CustomSigning({ app }: { app: Installer }) {
         disabled={!app.editable}
         onClick={() => app.pickFile("keystore")}
         className={cn(
-          "flex h-9 items-center gap-2.5 rounded-lg border px-2.5 text-left transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60",
-          name ? "bg-muted/40 hover:bg-accent/50" : "border-dashed border-input hover:border-primary/60 hover:bg-accent/50",
-          dragging && "border-primary bg-accent ring-4 ring-primary/10",
+          "flex h-11 items-center gap-3 rounded-md border border-transparent bg-muted px-3 text-left transition-colors outline-none hover:bg-foreground/[0.07] focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-60",
+          dragging && "border-accent-ink bg-accent",
         )}
       >
-        <KeyRoundIcon className="size-4 shrink-0 text-primary" />
+        <KeyRoundIcon className="size-[18px] shrink-0 text-accent-ink" />
         <Hint content={app.keystore ?? undefined}>
           <span
-            className={cn("min-w-0 flex-1 truncate text-[13px]", !name && "text-muted-foreground")}
+            className={cn(
+              "min-w-0 flex-1 truncate text-body",
+              name ? "font-mono text-small" : "text-muted-foreground",
+            )}
           >
             {name ?? (dragging ? "松开以载入 Keystore" : "拖入或选择 Keystore 文件")}
           </span>
         </Hint>
-        <span className="shrink-0 rounded-md px-1.5 text-xs font-medium text-primary">
+        <span className="shrink-0 px-1 text-small font-medium text-accent-ink">
           {name ? "更换" : "选择"}
         </span>
       </button>
@@ -134,7 +104,7 @@ function CustomSigning({ app }: { app: Installer }) {
           />
         )}
       </Field>
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-2 gap-3">
         <Field
           label="别名"
           adornment={
@@ -159,13 +129,19 @@ function CustomSigning({ app }: { app: Installer }) {
       </div>
       {app.aliases.kind === "failed" && (
         <Hint content={app.aliases.message}>
-          <p className="-mt-1 line-clamp-2 text-xs text-destructive">{app.aliases.message}</p>
+          <p className="-mt-2 line-clamp-2 text-small text-destructive">{app.aliases.message}</p>
         </Hint>
       )}
 
-      <div className="flex items-center justify-between gap-2 border-t pt-3">
-        <span className="truncate text-xs text-muted-foreground">保存后同包名 AAB 自动回填</span>
-        <Button variant="ghost" size="xs" className="text-primary" disabled={!app.editable} onClick={app.saveSigning}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-small text-muted-foreground">保存后，同包名的 AAB 会自动回填</span>
+        <Button
+          variant="ghost"
+          size="xs"
+          className="-mr-1 text-accent-ink"
+          disabled={!app.editable}
+          onClick={app.saveSigning}
+        >
           <SaveIcon />
           保存配置
         </Button>
@@ -279,52 +255,58 @@ function PasswordInput({
   );
 }
 
-function SignatureBadge({ status }: { status: SignatureStatus }) {
-  if (status.kind === "idle") return null;
-  const view = {
-    checking: {
-      label: "核验签名中",
-      icon: <LoaderCircleIcon className="animate-spin" />,
-      className: "bg-muted text-muted-foreground",
-      hint: undefined,
-    },
-    match: {
-      label: "签名一致",
-      icon: <ShieldCheckIcon />,
-      className: "bg-success/12 text-success",
-      hint: "AAB 签名与所选 Keystore 别名一致",
-    },
-    mismatch: {
-      label: "签名不一致",
-      icon: <ShieldAlertIcon />,
-      className: "bg-destructive/10 text-destructive",
-      hint: "AAB 与所选 Keystore 别名使用不同证书",
-    },
-    unsigned: {
-      label: "AAB 未签名",
-      icon: <BadgeCheckIcon />,
-      className: "bg-muted text-muted-foreground",
-      hint: undefined,
-    },
-    failed: {
-      label: "无法核验",
-      icon: <ShieldQuestionIcon />,
-      className: "bg-warning/15 text-warning",
-      hint: status.kind === "failed" ? status.message : undefined,
-    },
-  }[status.kind === "checked" ? status.comparison : status.kind];
+const BADGE = {
+  checking: {
+    label: "核验签名中",
+    icon: <LoaderCircleIcon className="animate-spin" />,
+    className: "bg-secondary text-muted-foreground",
+  },
+  match: {
+    label: "签名一致",
+    icon: <ShieldCheckIcon />,
+    className: "bg-primary text-primary-foreground",
+  },
+  mismatch: {
+    label: "签名不一致",
+    icon: <ShieldAlertIcon />,
+    className: "bg-destructive-container text-destructive",
+  },
+  unsigned: {
+    label: "AAB 未签名",
+    icon: <BadgeCheckIcon />,
+    className: "bg-secondary text-muted-foreground",
+  },
+  failed: {
+    label: "无法核验",
+    icon: <ShieldQuestionIcon />,
+    className: "bg-warning-container text-warning",
+  },
+};
 
+function SignatureBadge({ status, alias }: { status: SignatureStatus; alias: string }) {
+  if (status.kind === "idle") return null;
+  const view = BADGE[status.kind === "checked" ? status.comparison.verdict : status.kind];
+  const badge = (
+    <span
+      className={cn(
+        "flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-small font-medium [&_svg]:size-4",
+        status.kind === "checked" && "cursor-help",
+        view.className,
+      )}
+    >
+      {view.icon}
+      {view.label}
+    </span>
+  );
+
+  if (status.kind === "failed") return <Hint content={status.message}>{badge}</Hint>;
+  if (status.kind !== "checked") return badge;
   return (
-    <Hint content={view.hint}>
-      <span
-        className={cn(
-          "flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium animate-in fade-in-0 [&_svg]:size-3.5",
-          view.className,
-        )}
-      >
-        {view.icon}
-        {view.label}
-      </span>
-    </Hint>
+    <HoverCard>
+      <HoverCardTrigger asChild>{badge}</HoverCardTrigger>
+      <HoverCardContent side="bottom" className="w-[340px] p-3">
+        <CertificateDetails comparison={status.comparison} alias={alias} />
+      </HoverCardContent>
+    </HoverCard>
   );
 }
