@@ -59,3 +59,9 @@ GitHub Actions 在 macOS 和 Windows 上运行测试，构建 macOS Universal `.
 ```sh
 uv run scripts/release.py 0.2.0 --dry-run
 ```
+
+已推送的 tag 如需用新版工作流重新打包，可在 GitHub 的 Release 工作流里选择 **Run workflow**，填写原 tag。也可以通过 SSH 推送一条重试分支。下面以 `v0.2.0` 为例。
+
+```sh
+git push origin main:refs/heads/codex/release-retry/v0.2.0
+```
