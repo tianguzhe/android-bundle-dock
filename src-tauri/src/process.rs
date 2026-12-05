@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     io::{BufRead, BufReader, Read},
     path::Path,
     process::{Child, Command, Stdio},
@@ -64,10 +65,23 @@ pub fn run(
     failure: &str,
     cancel: &Cancellation,
     secrets: &[&str],
-    mut on_line: impl FnMut(String),
+    mut on_batch: impl FnMut(Vec<String>),
 ) -> Result<()> {
-    execute(command, failure, cancel, None, secrets, |_, line| {
-        on_line(redact(&line, secrets))
+    let mut batch = Vec::new();
+    let mut batch_started = Instant::now();
+    execute(command, failure, cancel, None, secrets, |output| {
+        if let Output::Line(_, line) = output {
+            if batch.is_empty() {
+                batch_started = Instant::now();
+            }
+            batch.push(redact(line, secrets).into_owned());
+            if batch.len() < LOG_BATCH_SIZE && batch_started.elapsed() < LOG_BATCH_INTERVAL {
+                return;
+            }
+        }
+        if !batch.is_empty() {
+            on_batch(std::mem::take(&mut batch));
+        }
     })
 }
 
@@ -89,9 +103,9 @@ pub fn capture_stdout_with(
         cancellation,
         Some(timeout),
         secrets,
-        |stream, line| {
-            if matches!(stream, OutputStream::Stdout) {
-                stdout.push_str(&line);
+        |output| {
+            if let Output::Line(OutputStream::Stdout, line) = output {
+                stdout.push_str(line);
                 stdout.push('\n');
             }
         },
@@ -105,7 +119,15 @@ enum OutputStream {
     Stderr,
 }
 
+enum Output<'a> {
+    Line(OutputStream, &'a str),
+    Flush,
+}
+
 const POLL_INTERVAL: Duration = Duration::from_millis(35);
+const LOG_BATCH_INTERVAL: Duration = Duration::from_millis(16);
+const LOG_BATCH_SIZE: usize = 64;
+const PIPE_QUEUE_SIZE: usize = 256;
 
 fn execute(
     mut command: Command,
@@ -113,7 +135,7 @@ fn execute(
     cancel: &Cancellation,
     timeout: Option<Duration>,
     secrets: &[&str],
-    mut on_line: impl FnMut(OutputStream, String),
+    mut on_output: impl FnMut(Output<'_>),
 ) -> Result<()> {
     cancel.check()?;
     let mut child = command
@@ -123,7 +145,7 @@ fn execute(
         .spawn()
         .with_context(|| format!("无法启动 {}", command.get_program().to_string_lossy()))?;
 
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(PIPE_QUEUE_SIZE);
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     read_lines(stdout, OutputStream::Stdout, tx.clone());
@@ -166,10 +188,13 @@ fn execute(
                         }
                         _ => {}
                     }
-                    on_line(stream, line.to_owned());
+                    on_output(Output::Line(stream, line));
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => output_closed = true,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    output_closed = true;
+                    on_output(Output::Flush);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => on_output(Output::Flush),
             }
         }
         cancel.check()?;
@@ -188,6 +213,8 @@ fn execute(
         Ok(())
     })();
 
+    // Release any senders blocked on the bounded queue before killing the child.
+    drop(rx);
     if outcome.is_err() {
         if status.is_none() {
             terminate(&mut child);
@@ -197,13 +224,14 @@ fn execute(
             kill_group(child.id());
         }
     }
+    on_output(Output::Flush);
     outcome
 }
 
 fn read_lines(
     reader: impl Read + Send + 'static,
     stream: OutputStream,
-    sender: mpsc::Sender<(OutputStream, Vec<u8>)>,
+    sender: mpsc::SyncSender<(OutputStream, Vec<u8>)>,
 ) {
     thread::spawn(move || {
         let mut reader = BufReader::new(reader);
@@ -221,11 +249,11 @@ fn read_lines(
     });
 }
 
-fn redact(line: &str, secrets: &[&str]) -> String {
-    let mut line = line.to_owned();
+fn redact<'a>(line: &'a str, secrets: &[&str]) -> Cow<'a, str> {
+    let mut line = Cow::Borrowed(line);
     for secret in secrets {
-        if !secret.is_empty() {
-            line = line.replace(secret, "••••••");
+        if !secret.is_empty() && line.contains(secret) {
+            line = Cow::Owned(line.replace(secret, "••••••"));
         }
     }
     line
@@ -242,4 +270,38 @@ fn terminate(child: &mut Child) {
 fn kill_group(id: u32) {
     // Every command starts in its own group so cancellation reaches adb subprocesses.
     unsafe { libc::kill(-(id as libc::pid_t), libc::SIGKILL) };
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delivers_the_last_log_batch_on_failure_and_redacts_secrets() {
+        let mut fixture = command(Path::new("/bin/sh"));
+        fixture.args([
+            "-c",
+            "printf 'first\nsecond\n'; printf 'failed with test-secret\n' >&2; exit 1",
+        ]);
+        let mut lines = Vec::new();
+        let error = run(
+            fixture,
+            "fixture failed",
+            &Cancellation::default(),
+            &["test-secret"],
+            |batch| lines.extend(batch),
+        )
+        .unwrap_err();
+
+        assert_eq!(lines.len(), 3);
+        let first = lines.iter().position(|line| line == "first");
+        let second = lines.iter().position(|line| line == "second");
+        assert!(
+            first
+                .zip(second)
+                .is_some_and(|(first, second)| first < second)
+        );
+        assert!(lines.iter().any(|line| line == "failed with ••••••"));
+        assert_eq!(error.to_string(), "fixture failed：failed with ••••••");
+    }
 }

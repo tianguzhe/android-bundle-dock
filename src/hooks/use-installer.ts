@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 
 import * as api from "@/lib/api";
+import { appendLogLines, EMPTY_LOG_BUFFER } from "@/lib/log-buffer";
 import {
   CANCELLED,
   COMPLETED,
@@ -90,25 +91,27 @@ function useTauriSubscription(subscribe: () => Promise<() => void>) {
  * once per animation frame instead of re-rendering on every line.
  */
 function useLogBuffer() {
-  const [logs, setLogs] = useState<string[]>([]);
+  const [logs, setLogs] = useState(EMPTY_LOG_BUFFER);
   const pending = useRef<string[]>([]);
   const scheduled = useRef(false);
 
-  const add = useCallback((line: string) => {
-    pending.current.push(line);
+  const add = useCallback((lines: string | string[]) => {
+    for (const line of typeof lines === "string" ? [lines] : lines) {
+      pending.current.push(line);
+    }
     if (scheduled.current) return;
     scheduled.current = true;
     requestAnimationFrame(() => {
       scheduled.current = false;
       const batch = pending.current;
       pending.current = [];
-      setLogs((previous) => previous.concat(batch));
+      setLogs((previous) => appendLogLines(previous, batch));
     });
   }, []);
 
   const clear = useCallback(() => {
     pending.current = [];
-    setLogs([]);
+    setLogs(EMPTY_LOG_BUFFER);
   }, []);
 
   return { logs, add, clear };
@@ -281,7 +284,7 @@ export function useInstaller() {
     setAudit({ kind: "loading" });
     try {
       const report = await api.auditBundle(path);
-      if (request === auditRequest.current) setAudit({ kind: "done", report });
+      if (report && request === auditRequest.current) setAudit({ kind: "done", report });
     } catch (reason) {
       if (request === auditRequest.current) {
         setAudit({ kind: "failed", message: api.errorMessage(reason) });
@@ -303,6 +306,7 @@ export function useInstaller() {
     setError(null);
     clearLogs();
     try {
+      await api.cancelAudit().catch(console.error);
       const inspected = await api.inspectBundle(path);
       addLog(`已选择 ${inspected.name}（${inspected.sizeLabel}）`);
       if (inspected.package) addLog(`应用包名：${inspected.package}`);
@@ -601,14 +605,14 @@ export function useInstaller() {
 
   const copyLogs = () => {
     navigator.clipboard
-      .writeText(logs.join("\n"))
+      .writeText(logs.blocks.flat().join("\n"))
       .then(() => toast.success("日志已复制"))
       .catch((reason) => toast.error(`复制失败：${api.errorMessage(reason)}`));
   };
 
   const exportLogs = async () => {
     if (filePending || settingsPending) return;
-    const text = logs.join("\n");
+    const text = logs.blocks.flat().join("\n");
     setFilePending(true);
     let path: string | null = null;
     try {
@@ -692,7 +696,7 @@ export function useInstaller() {
 
   useTauriSubscription(() => listen<DeviceList>("devices", (event) => applyDevices(event.payload)));
   useTauriSubscription(() => listen<Progress>("install-stage", (event) => onStage(event.payload)));
-  useTauriSubscription(() => listen<string>("install-log", (event) => addLog(event.payload)));
+  useTauriSubscription(() => listen<string[]>("install-log", (event) => addLog(event.payload)));
   useTauriSubscription(() =>
     getCurrentWebview().onDragDropEvent((event) => onDragDrop(event.payload)),
   );

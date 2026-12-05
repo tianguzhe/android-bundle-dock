@@ -1,11 +1,12 @@
 import { ArrowDownToLineIcon, CopyIcon, DownloadIcon, SquareTerminalIcon, Trash2Icon } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, memo, useLayoutEffect, useRef } from "react";
 
 import { PaneHeader } from "@/components/panel-tabs";
 import { IconTile } from "@/components/step";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import type { Installer } from "@/hooks/use-installer";
+import { LOG_BLOCK_SIZE } from "@/lib/log-buffer";
 import { isErrorLine } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
@@ -69,20 +70,8 @@ export function LogPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
       >
         {hasLogs ? (
           <div className="py-3">
-            {logs.map((line, index) => (
-              <div
-                // Lines are append-only, so the index is a stable identity.
-                key={index}
-                className={cn(
-                  "flex gap-4 px-5 whitespace-pre-wrap break-all",
-                  isErrorLine(line) && "bg-destructive/8 text-destructive",
-                )}
-              >
-                <span className="w-7 shrink-0 text-right text-muted-foreground/50 select-none">
-                  {index + 1}
-                </span>
-                <span className="min-w-0">{line}</span>
-              </div>
+            {logs.blocks.map((lines, index) => (
+              <LogBlock key={index} lines={lines} start={index * LOG_BLOCK_SIZE + 1} />
             ))}
           </div>
         ) : (
@@ -100,6 +89,34 @@ export function LogPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
     </div>
   );
 }
+
+// Completed blocks keep their identity as new lines arrive.
+const LogBlock = memo(function LogBlock({
+  lines,
+  start,
+}: {
+  lines: readonly string[];
+  start: number;
+}) {
+  return (
+    <>
+      {lines.map((line, index) => (
+        <div
+          key={index}
+          className={cn(
+            "flex gap-4 px-5 whitespace-pre-wrap break-all",
+            isErrorLine(line) && "bg-destructive/8 text-destructive",
+          )}
+        >
+          <span className="w-7 shrink-0 text-right text-muted-foreground/50 select-none">
+            {start + index}
+          </span>
+          <span className="min-w-0">{line}</span>
+        </div>
+      ))}
+    </>
+  );
+});
 
 function Action({
   label,

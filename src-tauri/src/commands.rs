@@ -31,6 +31,7 @@ type CommandResult<T> = Result<T, String>;
 #[derive(Default)]
 pub struct Tasks {
     install: Mutex<Option<Cancellation>>,
+    audit: Mutex<Option<Cancellation>>,
     signature: Mutex<Option<Cancellation>>,
     aliases: Mutex<Option<Cancellation>>,
     device_watch: Mutex<Option<Cancellation>>,
@@ -183,12 +184,30 @@ pub async fn inspect_bundle(path: PathBuf) -> CommandResult<BundleView> {
 
 /// Runs the Google Play pre-submission checks on a bundle.
 #[tauri::command]
-pub async fn audit_bundle(path: PathBuf) -> CommandResult<audit::Report> {
+pub async fn audit_bundle(
+    tasks: State<'_, Tasks>,
+    path: PathBuf,
+) -> CommandResult<Option<audit::Report>> {
+    let cancel = supersede(&tasks.audit);
     blocking(move || {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
         let keytool = Toolchain::discover().keytool;
-        audit::audit(&path, keytool.as_deref(), &Cancellation::default())
+        let report = audit::audit(&path, keytool.as_deref(), &cancel);
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        report.map(Some)
     })
     .await
+}
+
+#[tauri::command]
+pub fn cancel_audit(tasks: State<'_, Tasks>) {
+    if let Some(cancel) = lock(&tasks.audit).take() {
+        cancel.request();
+    }
 }
 
 #[tauri::command]
@@ -396,7 +415,7 @@ pub async fn start_install(
                         percent: stage.percent(),
                     },
                 ),
-                Event::Log(line) => app.emit("install-log", line),
+                Event::Log(lines) => app.emit("install-log", lines),
             };
         });
         match outcome {

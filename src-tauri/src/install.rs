@@ -62,7 +62,7 @@ impl Stage {
 
 pub enum Event {
     Stage(Stage),
-    Log(String),
+    Log(Vec<String>),
 }
 
 pub struct Request {
@@ -75,7 +75,7 @@ pub struct Request {
 
 pub fn run(request: Request, cancel: &Cancellation, emit: impl Fn(Event)) -> Result<()> {
     let stage = |stage| emit(Event::Stage(stage));
-    let log = |line| emit(Event::Log(line));
+    let log = |line| emit(Event::Log(vec![line]));
     stage(Stage::Validating);
     cancel.check()?;
     ensure!(request.aab.is_file(), "AAB 文件已不存在");
@@ -121,8 +121,11 @@ pub fn run(request: Request, cancel: &Cancellation, emit: impl Fn(Event)) -> Res
         SigningMode::Debug => "签名：本机调试密钥".into(),
     });
 
-    let run_command =
-        |command, failure: &str| process::run(command, failure, cancel, &secrets, log);
+    let run_command = |command, failure: &str| {
+        process::run(command, failure, cancel, &secrets, |lines| {
+            emit(Event::Log(lines))
+        })
+    };
     let signed = workspace.path().join("signed.aab");
     let bundle = if let Some(jarsigner) = jarsigner {
         stage(Stage::Removing);

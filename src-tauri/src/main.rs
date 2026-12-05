@@ -23,6 +23,7 @@ fn main() {
             commands::validate_signing,
             commands::inspect_bundle,
             commands::audit_bundle,
+            commands::cancel_audit,
             commands::keystore_credentials,
             commands::scan,
             commands::compare_signature,

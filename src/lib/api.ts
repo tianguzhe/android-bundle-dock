@@ -48,4 +48,6 @@ export const errorMessage = (error: unknown) =>
 /** Resolves to `null` when a newer request superseded this one. */
 export const listAliases = (keystore: string, password: string) =>
   invoke<string[] | null>("list_aliases", { keystore, password });
-export const auditBundle = (path: string) => invoke<AuditReport>("audit_bundle", { path });
+/** Resolves to `null` when the audit was cancelled or superseded. */
+export const auditBundle = (path: string) => invoke<AuditReport | null>("audit_bundle", { path });
+export const cancelAudit = () => invoke<void>("cancel_audit");

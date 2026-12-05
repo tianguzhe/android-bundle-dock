@@ -123,6 +123,7 @@ struct NativeLibrary {
 }
 
 pub fn audit(path: &Path, keytool: Option<&Path>, cancel: &Cancellation) -> Result<Report> {
+    cancel.check()?;
     let file = File::open(path).context("无法打开 AAB 文件")?;
     let mut archive =
         ZipArchive::new(BufReader::new(file)).context("文件不是有效的 ZIP/AAB 文件")?;
@@ -131,16 +132,29 @@ pub fn audit(path: &Path, keytool: Option<&Path>, cancel: &Cancellation) -> Resu
 
     let mut dex_bytes = 0;
     let mut signed = false;
-    let mut library_paths = Vec::new();
+    let mut libraries = Vec::new();
     for index in 0..archive.len() {
-        let entry = archive.by_index_raw(index)?;
-        let name = entry.name();
+        cancel.check()?;
+        // Opening an entry seeks to its local header. Only open entries whose
+        // sizes or contents are part of the report.
+        let name = archive.name_for_index(index).context("找不到 AAB 条目")?;
         if is_dex(name) {
-            dex_bytes += entry.size();
+            dex_bytes += archive.by_index_raw(index)?.size();
         } else if is_signature_block(name) {
             signed = true;
-        } else if native_abi(name).is_some() {
-            library_paths.push(name.to_owned());
+        } else if let Some(abi) = native_abi(name) {
+            let path = name.to_owned();
+            let abi = abi.to_owned();
+            let alignment = if is_64_bit(&abi) {
+                elf_load_alignment(archive.by_index(index)?)
+            } else {
+                None
+            };
+            libraries.push(NativeLibrary {
+                path,
+                abi,
+                alignment,
+            });
         }
     }
     let r8 = match archive.by_name(R8_METADATA) {
@@ -163,23 +177,6 @@ pub fn audit(path: &Path, keytool: Option<&Path>, cancel: &Cancellation) -> Resu
         Err(zip::result::ZipError::FileNotFound) => None,
         Err(error) => return Err(error).context("无法读取 billing.properties"),
     };
-    let mut libraries = Vec::new();
-    for library in library_paths {
-        cancel.check()?;
-        let abi = native_abi(&library).unwrap_or_default().to_owned();
-        let alignment = if is_64_bit(&abi) {
-            let entry = archive.by_name(&library)?;
-            elf_load_alignment(entry)
-        } else {
-            None
-        };
-        libraries.push(NativeLibrary {
-            path: library,
-            abi,
-            alignment,
-        });
-    }
-
     let signers = if !signed {
         Ok(None)
     } else if let Some(keytool) = keytool {
@@ -211,11 +208,16 @@ fn is_dex(name: &str) -> bool {
 }
 
 fn is_signature_block(name: &str) -> bool {
+    if !name
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("META-INF/"))
+    {
+        return false;
+    }
     let upper = name.to_ascii_uppercase();
-    upper.starts_with("META-INF/")
-        && [".RSA", ".DSA", ".EC"]
-            .iter()
-            .any(|ext| upper.ends_with(ext))
+    [".RSA", ".DSA", ".EC"]
+        .iter()
+        .any(|ext| upper.ends_with(ext))
 }
 
 /// `<module>/lib/<abi>/<name>.so` → `<abi>`.
