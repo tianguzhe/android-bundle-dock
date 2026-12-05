@@ -46,7 +46,7 @@ export function AuditPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
           </Hint>
         }
       />
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="flex min-h-0 flex-1 flex-col">
         {audit.kind === "done" ? (
           <Report report={audit.report} />
         ) : (
@@ -82,19 +82,19 @@ export function AuditPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
 function Report({ report }: { report: AuditReport }) {
   const counts = countAudit(report);
   return (
-    <div className="flex flex-col">
-      <div className="flex items-center gap-5 border-b px-5 py-3 text-small">
+    <>
+      <div className="flex shrink-0 items-center gap-5 border-b px-5 py-3 text-small">
         <Tally status="fail" count={counts.fail} label="项不通过" />
         <Tally status="warn" count={counts.warn} label="项需注意" />
         <Tally status="pass" count={counts.pass} label="项通过" />
         <span className="ml-auto text-muted-foreground">不影响本地安装</span>
       </div>
-      <ul className="divide-y">
+      <ul className="min-h-0 flex-1 divide-y overflow-auto">
         {report.checks.map((check) => (
           <CheckRow key={check.id} check={check} />
         ))}
       </ul>
-    </div>
+    </>
   );
 }
 
