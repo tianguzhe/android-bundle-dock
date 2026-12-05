@@ -27,10 +27,12 @@ export function PanelTabs({ app }: { app: Installer }) {
   );
   return (
     <div role="tablist" className="flex h-full items-stretch gap-1">
-      <Tab app={app} value="audit" count={auditCount}>
-        <ClipboardCheckIcon aria-hidden className="size-4" />
-        提审检查
-      </Tab>
+      {!app.apkMode && (
+        <Tab app={app} value="audit" count={auditCount}>
+          <ClipboardCheckIcon aria-hidden className="size-4" />
+          提审检查
+        </Tab>
+      )}
       <Tab app={app} value="logs" count={logCount}>
         <SquareTerminalIcon aria-hidden className="size-4" />
         日志

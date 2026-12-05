@@ -7,18 +7,28 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use prost::Message;
 use quick_xml::{Reader, events::Event};
+use serde::Serialize;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::process::Cancellation;
 
 const MANIFEST: &str = "base/manifest/AndroidManifest.xml";
+const APK_MANIFEST: &str = "AndroidManifest.xml";
 const RESOURCES: &str = "base/resources.pb";
 /// Resource tables of large apps run to tens of MB; anything bigger is not a real table.
 const MAX_RESOURCES_SIZE: u64 = 256 * 1024 * 1024;
 const MAX_MANIFEST_SIZE: u64 = 32 * 1024 * 1024;
 const MAPPING: &str = "BUNDLE-METADATA/com.android.tools.build.obfuscation";
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PackageKind {
+    Aab,
+    Apk,
+}
+
 pub struct Bundle {
+    pub kind: PackageKind,
     pub path: PathBuf,
     pub size: u64,
     pub package: Option<String>,
@@ -47,25 +57,34 @@ impl Bundle {
 }
 
 pub fn inspect(path: PathBuf) -> Result<Bundle> {
-    ensure!(
-        path.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("aab")),
-        "请选择 .aab 文件"
-    );
-    let file = File::open(&path).context("无法打开 AAB 文件")?;
-    let size = file.metadata()?.len();
-    ensure!(size > 0, "AAB 文件为空");
+    let kind = match path.extension() {
+        Some(ext) if ext.eq_ignore_ascii_case("aab") => PackageKind::Aab,
+        Some(ext) if ext.eq_ignore_ascii_case("apk") => PackageKind::Apk,
+        _ => bail!("请选择 .aab 或 .apk 文件"),
+    };
+    let metadata = path.metadata().context("无法访问应用包")?;
+    ensure!(metadata.is_file(), "请选择应用包文件");
+    let size = metadata.len();
+    ensure!(size > 0, "应用包文件为空");
+    let file = File::open(&path).context("无法打开应用包")?;
     let mut archive =
-        ZipArchive::new(BufReader::new(file)).context("文件不是有效的 ZIP/AAB 文件")?;
-    let bytes = read_manifest_bytes(&mut archive)?;
+        ZipArchive::new(BufReader::new(file)).context("文件不是有效的 Android 应用包")?;
+    let bytes = match kind {
+        PackageKind::Aab => read_manifest_bytes(&mut archive)?,
+        PackageKind::Apk => read_manifest_entry(&mut archive, APK_MANIFEST)?,
+    };
     let metadata = read_manifest(&bytes).context("无法解析 AndroidManifest.xml")?;
     // The app name is a display nicety: a missing or unreadable resource
     // table must not block installing, so failures fall back to no name.
     let app_name = metadata.label.or_else(|| {
+        if kind == PackageKind::Apk {
+            return None;
+        }
         let id = metadata.label_resource?;
         read_resource_table(&mut archive).ok()?.string(id)
     });
     Ok(Bundle {
+        kind,
         path,
         size,
         package: metadata.package,
@@ -269,9 +288,16 @@ pub fn read_manifest_tree(bytes: &[u8]) -> Result<ManifestNode> {
 pub fn read_manifest_bytes<R: Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
 ) -> Result<Vec<u8>> {
+    read_manifest_entry(archive, MANIFEST)
+}
+
+fn read_manifest_entry<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+) -> Result<Vec<u8>> {
     let manifest = archive
-        .by_name(MANIFEST)
-        .context("AAB 缺少 base/manifest/AndroidManifest.xml")?;
+        .by_name(name)
+        .with_context(|| format!("应用包缺少 {name}"))?;
     let mut bytes = Vec::new();
     manifest
         .take(MAX_MANIFEST_SIZE + 1)
@@ -446,6 +472,7 @@ fn read_text_manifest(bytes: &[u8]) -> Result<Metadata> {
                     let target = match attribute.key.local_name().as_ref() {
                         b"package" => &mut metadata.package,
                         b"versionName" => &mut metadata.version,
+                        b"versionCode" => &mut metadata.version_code,
                         _ => continue,
                     };
                     *target = Some(
@@ -492,11 +519,17 @@ fn binary_manifest(bytes: &[u8]) -> Option<Metadata> {
                 let target = match binary_string(strings, u32_at(attr, 4)?)?.as_str() {
                     "package" => &mut metadata.package,
                     "versionName" => &mut metadata.version,
+                    "versionCode" => &mut metadata.version_code,
                     _ => continue,
                 };
                 let mut value = binary_string(strings, u32_at(attr, 8)?);
-                if value.is_none() && attr[15] == 3 {
-                    value = binary_string(strings, u32_at(attr, 16)?);
+                if value.is_none() {
+                    let data = u32_at(attr, 16)?;
+                    value = match attr[15] {
+                        3 => binary_string(strings, data),
+                        0x10 | 0x11 => Some(data.to_string()),
+                        _ => None,
+                    };
                 }
                 *target = value;
             }

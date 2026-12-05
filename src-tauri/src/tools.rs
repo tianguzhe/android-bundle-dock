@@ -21,45 +21,8 @@ pub struct Toolchain {
 impl Toolchain {
     pub fn discover() -> Self {
         let roots = runtime_roots();
-        let platform = if cfg!(windows) { "windows" } else { "macos" };
-        let arch = if cfg!(target_arch = "aarch64") {
-            "arm64"
-        } else {
-            "x64"
-        };
-        let platform_roots: Vec<_> = roots
-            .iter()
-            .map(|root| root.join(platform).join(arch))
-            .collect();
-
-        let runtime_tool = |name: &str, directory: &str| {
-            let exe = executable_name(name);
-            platform_roots
-                .iter()
-                .flat_map(|root| [root.join(directory).join(&exe), root.join(&exe)])
-                .find(|path| is_executable(path))
-        };
-        let adb_exe = executable_name("adb");
-        let sdk_adb = env::var_os("ANDROID_HOME")
-            .into_iter()
-            .chain(env::var_os("ANDROID_SDK_ROOT"))
-            .map(PathBuf::from)
-            .chain(
-                cfg!(target_os = "macos").then(|| settings::user_dir().join("Library/Android/sdk")),
-            )
-            .chain(
-                cfg!(windows)
-                    .then(|| env::var_os("LOCALAPPDATA").map(PathBuf::from))
-                    .flatten()
-                    .map(|p| p.join("Android/Sdk")),
-            )
-            .map(|sdk| sdk.join("platform-tools").join(&adb_exe))
-            .find(|path| is_executable(path));
-        let adb = runtime_tool("adb", "adb")
-            .or(sdk_adb)
-            .or_else(|| from_path("adb"));
-
-        let java = runtime_tool("java", "java/bin")
+        let adb = find_adb(&roots);
+        let java = runtime_tool(&roots, "java", "java/bin")
             .or_else(|| {
                 java_home()
                     .map(|path| path.join("bin").join(executable_name("java")))
@@ -71,7 +34,7 @@ impl Toolchain {
                 .and_then(|java| java.parent())
                 .map(|dir| dir.join(executable_name(name)))
                 .filter(|path| is_executable(path))
-                .or_else(|| runtime_tool(name, "java/bin"))
+                .or_else(|| runtime_tool(&roots, name, "java/bin"))
                 .or_else(|| from_path(name))
         };
         let keytool = jdk_tool("keytool");
@@ -100,6 +63,47 @@ impl Toolchain {
             .context("找不到 adb，请检查工具链设置")?;
         scan_devices(adb)
     }
+}
+
+pub fn discover_adb() -> Option<PathBuf> {
+    find_adb(&runtime_roots())
+}
+
+fn find_adb(roots: &[PathBuf]) -> Option<PathBuf> {
+    let exe = executable_name("adb");
+    let sdk_roots = env::var_os("ANDROID_HOME")
+        .into_iter()
+        .chain(env::var_os("ANDROID_SDK_ROOT"))
+        .map(PathBuf::from)
+        .chain(cfg!(target_os = "macos").then(|| settings::user_dir().join("Library/Android/sdk")))
+        .chain(
+            cfg!(windows)
+                .then(|| env::var_os("LOCALAPPDATA").map(PathBuf::from))
+                .flatten()
+                .map(|path| path.join("Android/Sdk")),
+        );
+    runtime_tool(roots, "adb", "adb")
+        .or_else(|| {
+            sdk_roots
+                .map(|sdk| sdk.join("platform-tools").join(&exe))
+                .find(|path| is_executable(path))
+        })
+        .or_else(|| from_path("adb"))
+}
+
+fn runtime_tool(roots: &[PathBuf], name: &str, directory: &str) -> Option<PathBuf> {
+    let platform = if cfg!(windows) { "windows" } else { "macos" };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let exe = executable_name(name);
+    roots
+        .iter()
+        .map(|root| root.join(platform).join(arch))
+        .flat_map(|root| [root.join(directory).join(&exe), root.join(&exe)])
+        .find(|path| is_executable(path))
 }
 
 pub(crate) fn scan_devices(adb: &Path) -> Result<Vec<Device>> {

@@ -5,6 +5,7 @@ import {
   InfoIcon,
   KeyRoundIcon,
   LoaderCircleIcon,
+  LockKeyholeIcon,
   SaveIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
@@ -30,29 +31,46 @@ import { cn } from "@/lib/utils";
 export function SigningStep({ app }: { app: Installer }) {
   const custom = app.signingMode === "custom";
   return (
-    <Step
-      number={2}
-      title="安装签名"
-      done={signingReady(app.signingMode, app.keystore, app.alias, app.password)}
-      trailing={<SignatureBadge status={app.signature} alias={app.alias.trim()} />}
-    >
-      <div className="flex flex-col gap-4">
-        <Segmented
-          value={app.signingMode}
-          segments={MODES}
-          disabled={!app.editable}
-          onChange={app.setSigningMode}
-        />
-        {custom ? (
-          <CustomSigning app={app} />
-        ) : (
-          <p className="text-small text-muted-foreground">
-            使用本机调试密钥，首次安装时自动生成。设备上已有不同签名的同名应用时，Android
-            会拒绝覆盖安装，需要先卸载。
-          </p>
-        )}
-      </div>
-    </Step>
+    <div className="relative">
+      <fieldset
+        disabled={app.apkMode}
+        inert={app.apkMode}
+        className={cn("min-w-0", app.apkMode && "opacity-35 grayscale")}
+      >
+        <Step
+          number={2}
+          title="安装签名"
+          done={!app.apkMode && signingReady(app.signingMode, app.keystore, app.alias, app.password)}
+          trailing={<SignatureBadge status={app.signature} alias={app.alias.trim()} />}
+        >
+          <div className="flex flex-col gap-4">
+            <Segmented
+              value={app.signingMode}
+              segments={MODES}
+              disabled={!app.editable}
+              onChange={app.setSigningMode}
+            />
+            {custom ? (
+              <CustomSigning app={app} />
+            ) : (
+              <p className="text-small text-muted-foreground">
+                使用本机调试密钥，首次安装时自动生成。设备上已有不同签名的同名应用时，Android
+                会拒绝覆盖安装，需要先卸载。
+              </p>
+            )}
+          </div>
+        </Step>
+      </fieldset>
+      {app.apkMode && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 rounded-xl border bg-card/55 px-4 text-center backdrop-blur-[2px]">
+          <span className="mb-1 grid size-14 place-items-center rounded-full border border-input bg-card text-muted-foreground shadow-sm">
+            <LockKeyholeIcon aria-hidden className="size-8" strokeWidth={1.75} />
+          </span>
+          <p className="text-title font-semibold">安装签名已锁定</p>
+          <p className="text-small text-muted-foreground">APK 使用原有签名</p>
+        </div>
+      )}
+    </div>
   );
 }
 

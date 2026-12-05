@@ -19,6 +19,15 @@ export function ActionBar({ app }: { app: Installer }) {
           <CircleStopIcon />
           {app.cancelling ? "正在取消…" : "取消安装"}
         </Button>
+      ) : app.apkMode ? (
+        <Button
+          className="install-primary h-14 w-full rounded-lg text-title font-semibold"
+          disabled={blocked}
+          onClick={() => app.requestInstall(false)}
+        >
+          <PlayIcon className="size-5 fill-current" />
+          开始安装
+        </Button>
       ) : (
         <div className="grid grid-cols-[auto_1fr] gap-3">
           <Button

@@ -81,7 +81,9 @@ export function LogPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
             </IconTile>
             <span className="text-body font-medium text-foreground">还没有日志</span>
             <span className="text-small text-muted-foreground">
-              开始安装后，bundletool 和 adb 的输出会实时显示在这里
+              {app.apkMode
+                ? "开始安装后，adb 的输出会实时显示在这里"
+                : "开始安装后，bundletool 和 adb 的输出会实时显示在这里"}
             </span>
           </div>
         )}

@@ -1,13 +1,26 @@
-import type { AuditReport, AuditStatus, Bundle, Device, Progress, SigningMode, Stage } from "./types";
+import type { AuditReport, AuditStatus, Bundle, Device, PackageKind, Progress, SigningMode, Stage } from "./types";
 
 export const IDLE: Progress = { stage: "idle", label: "等待安装", percent: 0 };
-export const INSPECTING: Progress = { stage: "inspecting", label: "正在读取 AAB…", percent: 20 };
+export const INSPECTING: Progress = { stage: "inspecting", label: "正在读取应用包…", percent: 20 };
 export const COMPLETED: Progress = { stage: "completed", label: "安装完成", percent: 100 };
 export const CANCELLED: Progress = { stage: "cancelled", label: "已取消", percent: 0 };
 export const FAILED: Progress = { stage: "failed", label: "操作失败", percent: 0 };
 
-/** Stepper position: 1 prepare/sign, 2 build APK set, 3 install, 4 done. */
-export function phaseOf(stage: Stage): number {
+/** One-based stepper position, with the position past the last step marking completion. */
+export function phaseOf(stage: Stage, kind: PackageKind = "aab"): number {
+  if (kind === "apk") {
+    switch (stage) {
+      case "validating":
+      case "tools":
+        return 1;
+      case "installing":
+        return 2;
+      case "completed":
+        return 3;
+      default:
+        return 0;
+    }
+  }
   switch (stage) {
     case "validating":
     case "tools":
@@ -93,7 +106,7 @@ export function deriveStatus(input: StatusInput): Status {
   }
   const hint = "完成左侧步骤后即可开始安装";
   if (input.filePending) return { tone: "neutral", title: "正在选择文件", detail: hint };
-  if (!input.hasBundle) return { tone: "neutral", title: "请选择 AAB 文件", detail: hint };
+  if (!input.hasBundle) return { tone: "neutral", title: "请选择 APK 或 AAB 文件", detail: hint };
   const deviceHint = "在右上角选择目标设备";
   if (input.scanning) return { tone: "neutral", title: "正在检测目标设备", detail: deviceHint };
   if (!input.hasDevice) {
@@ -102,9 +115,9 @@ export function deriveStatus(input: StatusInput): Status {
   return { tone: "ready", title: "准备就绪", detail: input.summary };
 }
 
-/** Routes a dropped file to its target: `.aab` is a bundle, anything else a keystore. */
+/** Routes Android packages to the application slot and other files to signing. */
 export function dropTarget(path: string): "bundle" | "keystore" {
-  return path.toLowerCase().endsWith(".aab") ? "bundle" : "keystore";
+  return /\.(aab|apk)$/i.test(path) ? "bundle" : "keystore";
 }
 
 /** Heuristic for colouring log lines; purely cosmetic. */

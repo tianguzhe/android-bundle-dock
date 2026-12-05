@@ -41,7 +41,8 @@ const TONE: Record<Tone, { icon: ReactNode; badge: string; ink: string; bar: str
   },
 };
 
-const PHASES = ["准备签名", "生成 APK Set", "安装到设备"];
+const AAB_PHASES = ["准备签名", "生成 APK Set", "安装到设备"];
+const APK_PHASES = ["验证文件", "安装到设备"];
 
 export function StatusBand({ app }: { app: Installer }) {
   const status = deriveStatus({
@@ -56,7 +57,8 @@ export function StatusBand({ app }: { app: Installer }) {
     summary: app.summary,
   });
   const tone = TONE[status.tone];
-  const phase = phaseOf(app.progress.stage);
+  const phases = app.apkMode ? APK_PHASES : AAB_PHASES;
+  const phase = phaseOf(app.progress.stage, app.bundle?.kind);
   const showPercent = app.busy || app.progress.stage === "completed";
 
   return (
@@ -101,7 +103,7 @@ export function StatusBand({ app }: { app: Installer }) {
       />
 
       <ol className="flex items-center gap-2.5 border-t border-foreground/10 pt-3">
-        {PHASES.map((label, index) => {
+        {phases.map((label, index) => {
           const number = index + 1;
           const done = phase > number;
           const active = phase === number;

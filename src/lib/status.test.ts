@@ -18,6 +18,7 @@ import {
 import type { Bundle, Device } from "./types";
 
 const bundle: Bundle = {
+  kind: "aab",
   path: "/tmp/app.aab",
   name: "app.aab",
   sizeLabel: "1.0 MB",
@@ -57,6 +58,11 @@ describe("phaseOf", () => {
     expect(phaseOf("installing")).toBe(3);
     expect(phaseOf("completed")).toBe(4);
     expect(phaseOf("failed")).toBe(0);
+  });
+  it("skips the signing and APK Set steps for APK installs", () => {
+    expect(phaseOf("tools", "apk")).toBe(1);
+    expect(phaseOf("installing", "apk")).toBe(2);
+    expect(phaseOf("completed", "apk")).toBe(3);
   });
 });
 
@@ -118,7 +124,7 @@ describe("deriveStatus", () => {
   });
   it("walks through missing prerequisites in order", () => {
     expect(deriveStatus({ ...ready, hasBundle: false, scanning: true }).title).toBe(
-      "请选择 AAB 文件",
+      "请选择 APK 或 AAB 文件",
     );
     expect(deriveStatus({ ...ready, scanning: true }).title).toBe("正在检测目标设备");
     expect(deriveStatus({ ...ready, hasDevice: false })).toEqual({
@@ -130,8 +136,9 @@ describe("deriveStatus", () => {
 });
 
 describe("dropTarget", () => {
-  it("routes .aab files to the bundle slot case-insensitively", () => {
+  it("routes .aab and .apk files to the bundle slot case-insensitively", () => {
     expect(dropTarget("/x/App.AAB")).toBe("bundle");
+    expect(dropTarget("C:\\QA Builds\\App.APK")).toBe("bundle");
     expect(dropTarget("/x/release.jks")).toBe("keystore");
   });
 });

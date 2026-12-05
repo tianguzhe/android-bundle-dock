@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -140,6 +141,7 @@ export function useInstaller() {
   const [dragTarget, setDragTarget] = useState<FileKind | null>(null);
 
   const [progress, setProgress] = useState<Progress>(IDLE);
+  const [checkingSigning, setCheckingSigning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [result, setResult] = useState<string | null>(null);
@@ -152,15 +154,22 @@ export function useInstaller() {
   } | null>(null);
 
   const closeAfterInstall = useRef(false);
+  const latestDeviceSerial = useRef<string | null>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const aliasSelect = useRef<HTMLButtonElement>(null);
 
   const systemDark = useSystemDark();
   const dark = themeMode === "dark" || (themeMode === "system" && systemDark);
-  const editable = !busy && !filePending && !settingsPending;
+  const editable = !busy && !filePending && !settingsPending && !checkingSigning;
+  const apkMode = bundle?.kind === "apk";
   const selectedDevice =
     devices.find((device) => device.ready && device.serial === selectedSerial) ?? null;
   const summary = summarize(bundle, selectedDevice);
+
+  const targetSerial = selectedDevice?.serial ?? null;
+  useLayoutEffect(() => {
+    latestDeviceSerial.current = targetSerial;
+  }, [targetSerial]);
 
   const currentSigning = (): Signing => ({
     keystore,
@@ -218,13 +227,13 @@ export function useInstaller() {
   const toggleTheme = () => setTheme(dark ? "light" : "dark");
 
   const setSigningMode = (mode: SigningMode) => {
-    if (!editable || mode === signingMode) return;
+    if (!editable || apkMode || mode === signingMode) return;
     setSigningModeState(mode);
     void persist(() => api.setSigningMode(mode));
   };
 
   const saveSigning = () => {
-    if (!editable) return;
+    if (!editable || apkMode) return;
     const pkg = bundle?.package ?? null;
     void persist(
       () => api.saveSigning(currentSigning(), pkg),
@@ -293,7 +302,7 @@ export function useInstaller() {
   };
 
   const rerunAudit = () => {
-    if (bundle) void runAudit(bundle.path);
+    if (bundle?.kind === "aab") void runAudit(bundle.path);
   };
 
   const loadBundle = async (path: string) => {
@@ -301,6 +310,9 @@ export function useInstaller() {
     setBundle(null);
     auditRequest.current += 1;
     setAudit({ kind: "idle" });
+    setPanel("logs");
+    setDebugConfirm(null);
+    setSigningIssue(null);
     setProgress(INSPECTING);
     setResult(null);
     setError(null);
@@ -320,8 +332,10 @@ export function useInstaller() {
       }
       setBundle(inspected);
       setProgress(IDLE);
-      setPanel("audit");
-      void runAudit(inspected.path);
+      if (inspected.kind === "aab") {
+        setPanel("audit");
+        void runAudit(inspected.path);
+      }
     } catch (reason) {
       fail(api.errorMessage(reason));
     } finally {
@@ -342,7 +356,7 @@ export function useInstaller() {
   };
 
   const loadFile = (path: string, kind: FileKind) => {
-    if (!editable) return;
+    if (!editable || (apkMode && kind === "keystore")) return;
     if (kind === "bundle") {
       void loadBundle(path);
     } else {
@@ -353,15 +367,15 @@ export function useInstaller() {
   };
 
   const pickFile = async (kind: FileKind) => {
-    if (!editable) return;
+    if (!editable || (apkMode && kind === "keystore")) return;
     setFilePending(true);
     let path: string | null = null;
     try {
       path = await open(
         kind === "bundle"
           ? {
-              title: "选择 AAB 文件",
-              filters: [{ name: "Android App Bundle", extensions: ["aab"] }],
+              title: "选择 APK 或 AAB 文件",
+              filters: [{ name: "Android 应用包", extensions: ["apk", "aab"] }],
             }
           : { title: "选择 Keystore" },
       );
@@ -378,9 +392,11 @@ export function useInstaller() {
 
   const onDragDrop = useEffectEvent((event: DragDropEvent) => {
     switch (event.type) {
-      case "enter":
-        setDragTarget(editable && event.paths.length > 0 ? dropTarget(event.paths[0]) : null);
+      case "enter": {
+        const target = event.paths.length === 1 ? dropTarget(event.paths[0]) : null;
+        setDragTarget(editable && (!apkMode || target === "bundle") ? target : null);
         break;
+      }
       case "leave":
         setDragTarget(null);
         break;
@@ -400,7 +416,7 @@ export function useInstaller() {
 
   const signatureEligible =
     signingMode === "custom" &&
-    !!bundle &&
+    bundle?.kind === "aab" &&
     !!keystore &&
     alias.trim() !== "" &&
     password !== "" &&
@@ -448,7 +464,9 @@ export function useInstaller() {
   // ---- Keystore aliases --------------------------------------------------
 
   const aliasKey =
-    signingMode === "custom" && keystore && password ? JSON.stringify([keystore, password]) : "";
+    !apkMode && !filePending && signingMode === "custom" && keystore && password
+      ? JSON.stringify([keystore, password])
+      : "";
   const [aliasResult, setAliasResult] = useState<{ key: string; state: AliasState } | null>(
     null,
   );
@@ -494,7 +512,11 @@ export function useInstaller() {
   } | null>(null);
   const [signingIssue, setSigningIssue] = useState<string | null>(null);
 
-  const startInstall = async (removeMapping: boolean) => {
+  const startInstall = async (removeMapping: boolean, serial: string) => {
+    if (latestDeviceSerial.current !== serial) {
+      toast("目标设备已变化，请确认后重新开始安装");
+      return;
+    }
     if (!editable || scanning || !bundle || !selectedDevice) return;
     const version = versionLabel(bundle);
     const resultText = `${bundle.appName ?? bundle.package ?? bundle.name}${version ? ` ${version}` : ""} 已安装到 ${selectedDevice.name}`;
@@ -506,13 +528,18 @@ export function useInstaller() {
     setResult(null);
     clearLogs();
     try {
-      const outcome = await api.startInstall({
-        aab: bundle.path,
-        device: selectedDevice,
-        mode: signingMode,
-        signing: currentSigning(),
-        removeMapping,
-      });
+      const outcome = await api.startInstall(
+        bundle.kind === "apk"
+          ? { kind: "apk", apk: bundle.path, device: selectedDevice }
+          : {
+              kind: "aab",
+              aab: bundle.path,
+              device: selectedDevice,
+              mode: signingMode,
+              signing: currentSigning(),
+              removeMapping,
+            },
+      );
       if (outcome === "completed") {
         setProgress(COMPLETED);
         setResult(resultText);
@@ -534,17 +561,22 @@ export function useInstaller() {
   const requestInstall = async (removeMapping: boolean) => {
     if (!editable || scanning) return;
     if (!bundle) {
-      toast("请先选择 AAB 文件");
+      toast("请先选择 APK 或 AAB 文件");
       return;
     }
     if (!selectedDevice) {
       toast("请先选择一台已授权的 Android 设备");
       return;
     }
+    if (bundle.kind === "apk") {
+      void startInstall(false, selectedDevice.serial);
+      return;
+    }
     if (signingMode === "debug") {
       setDebugConfirm({ removeMapping, serial: selectedDevice.serial });
       return;
     }
+    setCheckingSigning(true);
     try {
       const issue = await api.validateSigning(currentSigning());
       if (issue) {
@@ -554,20 +586,17 @@ export function useInstaller() {
     } catch (reason) {
       toast.error(api.errorMessage(reason));
       return;
+    } finally {
+      setCheckingSigning(false);
     }
-    void startInstall(removeMapping);
+    void startInstall(removeMapping, selectedDevice.serial);
   };
 
   const confirmDebug = () => {
     const pending = debugConfirm;
     setDebugConfirm(null);
     if (!pending) return;
-    // The device list is live; never install onto a device the user did not confirm.
-    if (selectedDevice?.serial !== pending.serial) {
-      toast("目标设备已变化，请确认后重新开始安装");
-      return;
-    }
-    void startInstall(pending.removeMapping);
+    void startInstall(pending.removeMapping, pending.serial);
   };
 
   const resolveSigningIssue = () => {
@@ -709,6 +738,7 @@ export function useInstaller() {
     dark,
     signingMode,
     bundle,
+    apkMode,
     keystore,
     alias,
     password,

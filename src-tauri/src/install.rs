@@ -14,7 +14,7 @@ use crate::{
     aab,
     process::{self, Cancellation},
     settings::{self, Credentials, Signing, SigningMode},
-    tools::{Device, Toolchain},
+    tools::{Device, Toolchain, discover_adb},
 };
 
 const TEMP_PREFIX: &str = "aab-installer-rust-";
@@ -71,6 +71,38 @@ pub struct Request {
     pub signing: Signing,
     pub mode: SigningMode,
     pub remove_mapping: bool,
+}
+
+pub fn run_apk(
+    apk: &Path,
+    device: &Device,
+    cancel: &Cancellation,
+    emit: impl Fn(Event),
+) -> Result<()> {
+    emit(Event::Stage(Stage::Validating));
+    cancel.check()?;
+    ensure!(
+        apk.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("apk")),
+        "请选择 .apk 文件"
+    );
+    ensure!(apk.is_file(), "APK 文件已不存在");
+    ensure!(device.ready(), "请选择一台已授权的 Android 设备");
+
+    emit(Event::Stage(Stage::Tools));
+    let adb = discover_adb().context("找不到 adb")?;
+    emit(Event::Log(vec![format!("adb：{}", adb.display())]));
+
+    emit(Event::Stage(Stage::Installing));
+    let mut command = process::command(&adb);
+    command
+        .args(["-s", &device.serial, "install", "-r"])
+        .arg(apk);
+    process::run(command, "安装 APK 失败", cancel, &[], |lines| {
+        emit(Event::Log(lines));
+    })?;
+    emit(Event::Log(vec![format!("安装成功：{}", device.name())]));
+    Ok(())
 }
 
 pub fn run(request: Request, cancel: &Cancellation, emit: impl Fn(Event)) -> Result<()> {

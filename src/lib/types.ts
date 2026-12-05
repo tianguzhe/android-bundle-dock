@@ -2,6 +2,7 @@
 
 export type Appearance = "system" | "light" | "dark";
 export type SigningMode = "custom" | "debug";
+export type PackageKind = "aab" | "apk";
 
 export interface Credentials {
   alias: string;
@@ -23,6 +24,7 @@ export interface SettingsView {
 }
 
 export interface Bundle {
+  kind: PackageKind;
   path: string;
   name: string;
   sizeLabel: string;
@@ -99,13 +101,10 @@ export interface Progress {
 
 export type InstallOutcome = "completed" | "cancelled";
 
-export interface InstallRequest {
-  aab: string;
-  device: Device;
-  mode: SigningMode;
-  signing: Signing;
-  removeMapping: boolean;
-}
+export type InstallRequest = { device: Device } & (
+  | { kind: "aab"; aab: string; mode: SigningMode; signing: Signing; removeMapping: boolean }
+  | { kind: "apk"; apk: string }
+);
 
 export type AuditStatus = "pass" | "warn" | "fail" | "info";
 

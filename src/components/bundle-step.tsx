@@ -79,7 +79,7 @@ export function BundleStep({ app }: { app: Installer }) {
           </IconTile>
           <span className="flex flex-col items-center">
             <span className="text-body font-semibold">
-              {inspecting ? "正在读取 AAB…" : dragging ? "松开以载入" : "拖入 .aab 文件"}
+            {inspecting ? "正在读取应用包…" : dragging ? "松开以载入" : "拖入 .apk 或 .aab 文件"}
             </span>
             {!inspecting && <span className="text-small text-muted-foreground">或点击选择</span>}
           </span>

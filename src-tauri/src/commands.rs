@@ -148,6 +148,7 @@ pub async fn validate_signing(signing: Signing) -> CommandResult<Option<String>>
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleView {
+    kind: aab::PackageKind,
     path: PathBuf,
     name: String,
     size_label: String,
@@ -164,11 +165,16 @@ pub async fn inspect_bundle(path: PathBuf) -> CommandResult<BundleView> {
         let bundle = aab::inspect(path)?;
         // A broken settings file must not block inspection; it only loses the
         // convenience of restoring saved credentials.
-        let saved_signing = bundle
-            .package
-            .as_deref()
-            .and_then(|package| settings::load().ok()?.signing_for_package(package));
+        let saved_signing = if bundle.kind == aab::PackageKind::Aab {
+            bundle
+                .package
+                .as_deref()
+                .and_then(|package| settings::load().ok()?.signing_for_package(package))
+        } else {
+            None
+        };
         Ok(BundleView {
+            kind: bundle.kind,
             name: bundle.name(),
             size_label: bundle.size_label(),
             path: bundle.path,
@@ -360,11 +366,27 @@ pub async fn list_aliases(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallRequest {
-    aab: PathBuf,
     device: Device,
-    mode: SigningMode,
-    signing: Signing,
-    remove_mapping: bool,
+    #[serde(flatten)]
+    source: InstallSource,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+enum InstallSource {
+    Aab {
+        aab: PathBuf,
+        mode: SigningMode,
+        signing: Signing,
+        remove_mapping: bool,
+    },
+    Apk {
+        apk: PathBuf,
+    },
 }
 
 #[derive(Serialize)]
@@ -397,15 +419,8 @@ pub async fn start_install(
         }
         slot.insert(Cancellation::default()).clone()
     };
-    let request = install::Request {
-        aab: request.aab,
-        device: request.device,
-        signing: request.signing,
-        mode: request.mode,
-        remove_mapping: request.remove_mapping,
-    };
     let result = blocking(move || {
-        let outcome = install::run(request, &cancel, |event| {
+        let emit = |event| {
             let _ = match event {
                 Event::Stage(stage) => app.emit(
                     "install-stage",
@@ -417,7 +432,26 @@ pub async fn start_install(
                 ),
                 Event::Log(lines) => app.emit("install-log", lines),
             };
-        });
+        };
+        let outcome = match request.source {
+            InstallSource::Aab {
+                aab,
+                mode,
+                signing,
+                remove_mapping,
+            } => install::run(
+                install::Request {
+                    aab,
+                    device: request.device,
+                    mode,
+                    signing,
+                    remove_mapping,
+                },
+                &cancel,
+                emit,
+            ),
+            InstallSource::Apk { apk } => install::run_apk(&apk, &request.device, &cancel, emit),
+        };
         match outcome {
             Ok(()) => Ok(InstallOutcome::Completed),
             Err(error) if error.is::<Cancelled>() => Ok(InstallOutcome::Cancelled),
@@ -449,4 +483,37 @@ pub async fn write_text_file(path: PathBuf, contents: String) -> CommandResult<(
         fs::write(&path, contents).with_context(|| format!("无法写入 {}", path.display()))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_install_requests_with_the_correct_package_fields() -> Result<()> {
+        let device = json!({ "serial": "test-device", "state": "device", "model": null });
+        let apk: InstallRequest = serde_json::from_value(json!({
+            "kind": "apk",
+            "apk": "/tmp/Test Build.APK",
+            "device": device,
+        }))?;
+        assert_eq!(apk.device.serial, "test-device");
+        assert!(matches!(apk.source, InstallSource::Apk { apk }
+            if apk == std::path::Path::new("/tmp/Test Build.APK")));
+
+        let aab: InstallRequest = serde_json::from_value(json!({
+            "kind": "aab",
+            "aab": "/tmp/Test Build.aab",
+            "device": device,
+            "mode": "custom",
+            "signing": { "keystore": null, "credentials": {"alias": "upload"} },
+            "removeMapping": true,
+        }))?;
+        assert!(
+            matches!(aab.source, InstallSource::Aab { aab, remove_mapping: true, .. }
+            if aab == std::path::Path::new("/tmp/Test Build.aab"))
+        );
+        Ok(())
+    }
 }
