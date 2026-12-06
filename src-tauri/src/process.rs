@@ -15,7 +15,10 @@ use std::{
 use anyhow::{Context, Result, bail};
 
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation {
+    cancelled: Arc<AtomicBool>,
+    parent: Option<Arc<Cancellation>>,
+}
 
 #[derive(Debug)]
 pub struct Cancelled;
@@ -30,11 +33,21 @@ impl std::error::Error for Cancelled {}
 
 impl Cancellation {
     pub fn request(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.cancelled.store(true, Ordering::Relaxed);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.cancelled.load(Ordering::Relaxed)
+            || self.parent.as_deref().is_some_and(Self::is_cancelled)
+    }
+
+    /// Creates a child token that observes this token's cancellation, while
+    /// allowing subtasks to fail fast without cancelling the parent.
+    pub fn child(&self) -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            parent: Some(Arc::new(self.clone())),
+        }
     }
 
     pub fn check(&self) -> Result<()> {
@@ -83,10 +96,6 @@ pub fn run(
             on_batch(std::mem::take(&mut batch));
         }
     })
-}
-
-pub fn capture_stdout(command: Command, failure: &str, timeout: Duration) -> Result<String> {
-    capture_stdout_with(command, failure, timeout, &Cancellation::default(), &[])
 }
 
 pub fn capture_stdout_with(
@@ -303,5 +312,20 @@ mod tests {
         );
         assert!(lines.iter().any(|line| line == "failed with ••••••"));
         assert_eq!(error.to_string(), "fixture failed：failed with ••••••");
+    }
+
+    #[test]
+    fn child_cancellation_propagates_from_parent_without_mutating_parent() {
+        let parent = Cancellation::default();
+        let child_a = parent.child();
+        let child_b = parent.child();
+
+        child_a.request();
+        assert!(child_a.is_cancelled());
+        assert!(!parent.is_cancelled());
+        assert!(!child_b.is_cancelled());
+
+        parent.request();
+        assert!(child_b.is_cancelled());
     }
 }

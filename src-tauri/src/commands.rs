@@ -8,7 +8,7 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
 };
 
@@ -35,12 +35,44 @@ pub struct Tasks {
     signature: Mutex<Option<Cancellation>>,
     aliases: Mutex<Option<Cancellation>>,
     device_watch: Mutex<Option<Cancellation>>,
+    toolchain: Arc<Mutex<Option<Toolchain>>>,
+}
+
+impl Tasks {
+    /// Cancels every active background task and watcher (e.g. on app exit).
+    pub fn cancel_all(&self) {
+        for slot in [
+            &self.install,
+            &self.audit,
+            &self.signature,
+            &self.aliases,
+            &self.device_watch,
+        ] {
+            if let Some(cancel) = lock(slot).take() {
+                cancel.request();
+            }
+        }
+    }
 }
 
 fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
-    // The guarded values are plain cancellation flags, so a panic elsewhere
-    // cannot leave them inconsistent; recover instead of propagating poison.
+    // The guarded values are plain cancellation flags or cached tool paths, so
+    // a panic elsewhere cannot leave them inconsistent; recover instead of poisoning.
     slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Returns the cached toolchain when it already satisfies `ready`, otherwise
+/// rediscovers tools and refreshes the cache.
+fn resolve_toolchain(
+    cache: &Mutex<Option<Toolchain>>,
+    ready: impl FnOnce(&Toolchain) -> bool,
+) -> Toolchain {
+    if let Some(tools) = lock(cache).as_ref().filter(|tools| ready(tools)).cloned() {
+        return tools;
+    }
+    let discovered = Toolchain::discover();
+    *lock(cache) = Some(discovered.clone());
+    discovered
 }
 
 /// Cancels whatever task occupies `slot` and registers a fresh token.
@@ -195,11 +227,12 @@ pub async fn audit_bundle(
     path: PathBuf,
 ) -> CommandResult<Option<audit::Report>> {
     let cancel = supersede(&tasks.audit);
+    let toolchain = Arc::clone(&tasks.toolchain);
     blocking(move || {
         if cancel.is_cancelled() {
             return Ok(None);
         }
-        let keytool = Toolchain::discover().keytool;
+        let keytool = resolve_toolchain(&toolchain, Toolchain::has_keytool).keytool;
         let report = audit::audit(&path, keytool.as_deref(), &cancel);
         if cancel.is_cancelled() {
             return Ok(None);
@@ -212,6 +245,20 @@ pub async fn audit_bundle(
 #[tauri::command]
 pub fn cancel_audit(tasks: State<'_, Tasks>) {
     if let Some(cancel) = lock(&tasks.audit).take() {
+        cancel.request();
+    }
+}
+
+#[tauri::command]
+pub fn cancel_signature(tasks: State<'_, Tasks>) {
+    if let Some(cancel) = lock(&tasks.signature).take() {
+        cancel.request();
+    }
+}
+
+#[tauri::command]
+pub fn cancel_aliases(tasks: State<'_, Tasks>) {
+    if let Some(cancel) = lock(&tasks.aliases).take() {
         cancel.request();
     }
 }
@@ -297,8 +344,10 @@ pub struct ScanResult {
 #[tauri::command]
 pub async fn scan(app: AppHandle, tasks: State<'_, Tasks>) -> CommandResult<ScanResult> {
     let watch = supersede(&tasks.device_watch);
-    let (tools, devices) = blocking(|| {
+    let toolchain = Arc::clone(&tasks.toolchain);
+    let (tools, devices) = blocking(move || {
         let tools = Toolchain::discover();
+        *lock(&toolchain) = Some(tools.clone());
         let devices = tools.scan();
         Ok((tools, devices))
     })
@@ -308,7 +357,9 @@ pub async fn scan(app: AppHandle, tasks: State<'_, Tasks>) -> CommandResult<Scan
         // returns immediately instead of emitting stale lists.
         thread::spawn(move || {
             device_watch::watch(&adb, &watch, |result| {
-                let _ = app.emit("devices", DeviceList::from(result));
+                if !watch.is_cancelled() {
+                    let _ = app.emit("devices", DeviceList::from(result));
+                }
             });
         });
     }
@@ -327,8 +378,11 @@ pub async fn compare_signature(
     signing: Signing,
 ) -> CommandResult<Option<Comparison>> {
     let cancel = supersede(&tasks.signature);
+    let toolchain = Arc::clone(&tasks.toolchain);
     blocking(move || {
-        let tools = Toolchain::discover();
+        let tools = resolve_toolchain(&toolchain, |tools| {
+            tools.has_keytool() && tools.has_jarsigner()
+        });
         let (Some(keytool), Some(jarsigner)) = (tools.keytool, tools.jarsigner) else {
             bail!("请安装包含 keytool 和 jarsigner 的 JDK");
         };
@@ -350,8 +404,9 @@ pub async fn list_aliases(
     password: String,
 ) -> CommandResult<Option<Vec<String>>> {
     let cancel = supersede(&tasks.aliases);
+    let toolchain = Arc::clone(&tasks.toolchain);
     blocking(move || {
-        let keytool = Toolchain::discover()
+        let keytool = resolve_toolchain(&toolchain, Toolchain::has_keytool)
             .keytool
             .context("请安装包含 keytool 的 JDK")?;
         match signature::list_aliases(&keystore, &password, &keytool, &cancel) {
@@ -419,6 +474,7 @@ pub async fn start_install(
         }
         slot.insert(Cancellation::default()).clone()
     };
+    let toolchain = Arc::clone(&tasks.toolchain);
     let result = blocking(move || {
         let emit = |event| {
             let _ = match event {
@@ -439,18 +495,29 @@ pub async fn start_install(
                 mode,
                 signing,
                 remove_mapping,
-            } => install::run(
-                install::Request {
-                    aab,
-                    device: request.device,
-                    mode,
-                    signing,
-                    remove_mapping,
-                },
-                &cancel,
-                emit,
-            ),
-            InstallSource::Apk { apk } => install::run_apk(&apk, &request.device, &cancel, emit),
+            } => {
+                let need_keytool = mode == SigningMode::Debug;
+                let tools = resolve_toolchain(&toolchain, |tools| {
+                    tools.has_install_tools(remove_mapping)
+                        && (!need_keytool || tools.has_keytool())
+                });
+                install::run(
+                    install::Request {
+                        aab,
+                        device: request.device,
+                        mode,
+                        signing,
+                        remove_mapping,
+                    },
+                    &tools,
+                    &cancel,
+                    emit,
+                )
+            }
+            InstallSource::Apk { apk } => {
+                let tools = resolve_toolchain(&toolchain, Toolchain::has_adb);
+                install::run_apk(&apk, &request.device, &tools, &cancel, emit)
+            }
         };
         match outcome {
             Ok(()) => Ok(InstallOutcome::Completed),

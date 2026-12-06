@@ -1,11 +1,15 @@
 use std::{
+    borrow::Cow,
     fs::File,
-    io::{BufReader, Read},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use prost::Message;
+use prost::{
+    Message,
+    encoding::{DecodeContext, WireType, decode_key, decode_varint, skip_field},
+};
 use quick_xml::{Reader, events::Event};
 use serde::Serialize;
 use zip::{ZipArchive, ZipWriter};
@@ -17,8 +21,36 @@ const APK_MANIFEST: &str = "AndroidManifest.xml";
 const RESOURCES: &str = "base/resources.pb";
 /// Resource tables of large apps run to tens of MB; anything bigger is not a real table.
 const MAX_RESOURCES_SIZE: u64 = 256 * 1024 * 1024;
+const MAX_RESOURCES_PREALLOC: u64 = 16 * 1024 * 1024;
 const MAX_MANIFEST_SIZE: u64 = 32 * 1024 * 1024;
 const MAPPING: &str = "BUNDLE-METADATA/com.android.tools.build.obfuscation";
+
+pub fn is_signature_block(name: &str) -> bool {
+    if !name
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("META-INF/"))
+    {
+        return false;
+    }
+    [".RSA", ".DSA", ".EC"].iter().any(|ext| {
+        name.len() >= ext.len()
+            && name.is_char_boundary(name.len() - ext.len())
+            && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
+    })
+}
+
+/// Fast central-directory check for whether a bundle contains a JAR signature block.
+pub fn has_signature_block(path: &Path) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(archive) = ZipArchive::new(BufReader::new(file)) else {
+        return false;
+    };
+    (0..archive.len())
+        .filter_map(|index| archive.name_for_index(index))
+        .any(is_signature_block)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -81,7 +113,8 @@ pub fn inspect(path: PathBuf) -> Result<Bundle> {
             return None;
         }
         let id = metadata.label_resource?;
-        read_resource_table(&mut archive).ok()?.string(id)
+        let resources = read_resource_bytes(&mut archive).ok()?;
+        resolve_resource_string(&resources, id)
     });
     Ok(Bundle {
         kind,
@@ -96,26 +129,44 @@ pub fn inspect(path: PathBuf) -> Result<Bundle> {
 
 pub fn remove_mapping(source: &Path, destination: &Path, cancel: &Cancellation) -> Result<usize> {
     let mut source = ZipArchive::new(BufReader::new(File::open(source)?))?;
-    let mut output = ZipWriter::new(File::create_new(destination)?);
+    let mut output = ZipWriter::new(BufWriter::new(File::create_new(destination)?));
     output.set_raw_comment(source.comment().into());
     let mut removed = 0;
     for index in 0..source.len() {
         cancel.check()?;
         let entry = source.by_index_raw(index)?;
-        let name = entry.name().replace('\\', "/");
-        if [MAPPING, "META-INF"].iter().any(|root| {
-            name == *root
-                || name
-                    .strip_prefix(root)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        }) {
+        let raw_name = entry.name();
+        let name: Cow<'_, str> = if raw_name.contains('\\') {
+            Cow::Owned(raw_name.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(raw_name)
+        };
+        if is_stripped_entry(&name) {
             removed += 1;
         } else {
             output.raw_copy_file(entry)?;
         }
     }
-    output.finish()?;
+    output.finish()?.flush()?;
     Ok(removed)
+}
+
+fn is_stripped_entry(name: &str) -> bool {
+    let is_root = |root: &str, case_insensitive: bool| {
+        if case_insensitive {
+            name.eq_ignore_ascii_case(root)
+                || name
+                    .get(..root.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(root))
+                    && name[root.len()..].starts_with('/')
+        } else {
+            name == root
+                || name
+                    .strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        }
+    };
+    is_root(MAPPING, false) || is_root("META-INF", true)
 }
 
 #[derive(Default)]
@@ -318,13 +369,16 @@ struct CompiledString {
 }
 
 // aapt2 Resources.proto `ResourceTable`, reduced to what resolving a
-// string resource needs.
+// string resource needs. Only the single matching entry is decoded at runtime;
+// the outer table wrappers are used in tests to encode fixtures.
+#[cfg(test)]
 #[derive(Message)]
 struct ResourceTable {
     #[prost(message, repeated, tag = "2")]
     packages: Vec<ResourcePackage>,
 }
 
+#[cfg(test)]
 #[derive(Message)]
 struct ResourcePackage {
     #[prost(message, optional, tag = "1")]
@@ -333,6 +387,7 @@ struct ResourcePackage {
     types: Vec<ResourceType>,
 }
 
+#[cfg(test)]
 #[derive(Message)]
 struct ResourceType {
     #[prost(message, optional, tag = "1")]
@@ -376,58 +431,89 @@ struct ResourceValue {
     item: Option<CompiledItem>,
 }
 
-impl ResourceTable {
-    /// Value of a string resource, preferring the default (locale-less)
-    /// configuration. Follows string-to-string aliases a few levels deep.
-    fn string(&self, id: u32) -> Option<String> {
-        let mut id = id;
-        for _ in 0..4 {
-            let item = self.item(id)?;
-            if let Some(text) = item.string.as_ref().or(item.raw_string.as_ref()) {
-                return Some(text.value.clone());
-            }
-            id = item.reference.as_ref()?.id;
-        }
-        None
-    }
-
-    fn item(&self, id: u32) -> Option<&CompiledItem> {
-        let numeric = |id: &Option<NumericId>| id.as_ref().map_or(0, |id| id.id);
-        let package = self
-            .packages
-            .iter()
-            .find(|package| numeric(&package.id) == id >> 24)?;
-        let kind = package
-            .types
-            .iter()
-            .find(|kind| numeric(&kind.id) == (id >> 16) & 0xff)?;
-        let entry = kind
-            .entries
-            .iter()
-            .find(|entry| numeric(&entry.id) == id & 0xffff)?;
+impl ResourceEntry {
+    fn default_item(&self) -> Option<&CompiledItem> {
         let locale_less = |value: &&ConfigValue| {
             value
                 .config
                 .as_ref()
                 .is_none_or(|config| config.locale.is_empty())
         };
-        let value = entry
+        let value = self
             .values
             .iter()
             .find(locale_less)
-            .or(entry.values.first())?;
+            .or(self.values.first())?;
         value.value.as_ref()?.item.as_ref()
     }
 }
 
-fn read_resource_table<R: Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-) -> Result<ResourceTable> {
+/// Resolves a string resource directly from serialized `resources.pb` bytes,
+/// skipping all non-matching packages, types, and entries without decoding them.
+/// Prefers the default (locale-less) configuration and follows up to 4 aliases.
+fn resolve_resource_string(bytes: &[u8], mut id: u32) -> Option<String> {
+    for _ in 0..4 {
+        let entry = find_resource_entry(bytes, id)?;
+        let item = entry.default_item()?;
+        if let Some(text) = item.string.as_ref().or(item.raw_string.as_ref()) {
+            return Some(text.value.clone());
+        }
+        id = item.reference.as_ref()?.id;
+    }
+    None
+}
+
+fn find_resource_entry(table: &[u8], id: u32) -> Option<ResourceEntry> {
+    let package_id = id >> 24;
+    let type_id = (id >> 16) & 0xff;
+    let entry_id = id & 0xffff;
+    let package = find_embedded_with_id(table, 2, package_id)?;
+    let kind = find_embedded_with_id(package, 3, type_id)?;
+    let entry = find_embedded_with_id(kind, 3, entry_id)?;
+    ResourceEntry::decode(entry).ok()
+}
+
+/// Scans a protobuf message for a repeated length-delimited sub-message at
+/// `target_tag` whose nested `NumericId` (tag 1) matches `target_id`.
+fn find_embedded_with_id(mut bytes: &[u8], target_tag: u32, target_id: u32) -> Option<&[u8]> {
+    while !bytes.is_empty() {
+        let (tag, wire_type) = decode_key(&mut bytes).ok()?;
+        if tag == target_tag && wire_type == WireType::LengthDelimited {
+            let len = usize::try_from(decode_varint(&mut bytes).ok()?).ok()?;
+            let (message, rest) = bytes.split_at_checked(len)?;
+            bytes = rest;
+            if numeric_id_of(message).unwrap_or(0) == target_id {
+                return Some(message);
+            }
+        } else {
+            skip_field(wire_type, tag, &mut bytes, DecodeContext::default()).ok()?;
+        }
+    }
+    None
+}
+
+/// Reads the optional `NumericId` field (tag 1) of a ResourcePackage,
+/// ResourceType, or ResourceEntry without decoding sibling fields.
+fn numeric_id_of(mut bytes: &[u8]) -> Option<u32> {
+    while !bytes.is_empty() {
+        let (tag, wire_type) = decode_key(&mut bytes).ok()?;
+        if tag == 1 && wire_type == WireType::LengthDelimited {
+            let len = usize::try_from(decode_varint(&mut bytes).ok()?).ok()?;
+            let (message, _) = bytes.split_at_checked(len)?;
+            return NumericId::decode(message).ok().map(|numeric| numeric.id);
+        }
+        skip_field(wire_type, tag, &mut bytes, DecodeContext::default()).ok()?;
+    }
+    None
+}
+
+fn read_resource_bytes<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<u8>> {
     let entry = archive.by_name(RESOURCES)?;
-    ensure!(entry.size() <= MAX_RESOURCES_SIZE, "resources.pb 过大");
-    let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.take(MAX_RESOURCES_SIZE).read_to_end(&mut bytes)?;
-    Ok(ResourceTable::decode(bytes.as_slice())?)
+    let prealloc = entry.size().min(MAX_RESOURCES_PREALLOC) as usize;
+    let mut bytes = Vec::with_capacity(prealloc);
+    entry.take(MAX_RESOURCES_SIZE + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= MAX_RESOURCES_SIZE, "resources.pb 过大");
+    Ok(bytes)
 }
 
 fn read_manifest(bytes: &[u8]) -> Result<Metadata> {
@@ -687,11 +773,63 @@ mod tests {
 
     #[test]
     fn resolves_string_resources_preferring_the_default_locale() {
-        let localized = table(vec![config("zh-CN", "音频"), config("", "AudioBliss")]);
-        assert_eq!(localized.string(0x7f130097).as_deref(), Some("AudioBliss"));
-        assert_eq!(localized.string(0x7f130098), None);
-        let localized_only = table(vec![config("fr", "Audio")]);
-        assert_eq!(localized_only.string(0x7f130097).as_deref(), Some("Audio"));
+        let localized = table(vec![config("zh-CN", "音频"), config("", "AudioBliss")]).encode_to_vec();
+        assert_eq!(
+            resolve_resource_string(&localized, 0x7f130097).as_deref(),
+            Some("AudioBliss")
+        );
+        assert_eq!(resolve_resource_string(&localized, 0x7f130098), None);
+        let localized_only = table(vec![config("fr", "Audio")]).encode_to_vec();
+        assert_eq!(
+            resolve_resource_string(&localized_only, 0x7f130097).as_deref(),
+            Some("Audio")
+        );
+    }
+
+    #[test]
+    fn follows_string_resource_aliases_and_skips_unrelated_types() {
+        let id = |id| Some(NumericId { id });
+        let bytes = ResourceTable {
+            packages: vec![ResourcePackage {
+                id: id(0x7f),
+                types: vec![
+                    ResourceType {
+                        id: id(0x01),
+                        entries: vec![ResourceEntry {
+                            id: id(0x01),
+                            values: vec![config("", "ignored")],
+                        }],
+                    },
+                    ResourceType {
+                        id: id(0x13),
+                        entries: vec![
+                            ResourceEntry {
+                                id: id(0x10),
+                                values: vec![ConfigValue {
+                                    config: None,
+                                    value: Some(ResourceValue {
+                                        item: Some(CompiledItem {
+                                            reference: Some(Reference { id: 0x7f130097 }),
+                                            ..Default::default()
+                                        }),
+                                    }),
+                                }],
+                            },
+                            ResourceEntry {
+                                id: id(0x97),
+                                values: vec![config("", "ResolvedAlias")],
+                            },
+                        ],
+                    },
+                ],
+            }],
+        }
+        .encode_to_vec();
+
+        assert_eq!(
+            resolve_resource_string(&bytes, 0x7f130010).as_deref(),
+            Some("ResolvedAlias")
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ import { Panel } from "@/components/step";
 import { TitleBar } from "@/components/title-bar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInstaller } from "@/hooks/use-installer";
+import { cn } from "@/lib/utils";
 
 export function App() {
   const app = useInstaller();
@@ -38,11 +39,24 @@ export function App() {
           <section className="flex min-w-0 flex-1 flex-col gap-4">
             <StatusBand app={app} />
             <Panel className="min-h-0 flex-1 overflow-hidden">
-              {app.panel === "audit" ? (
-                <AuditPanel app={app} tabs={tabs} />
-              ) : (
-                <LogPanel app={app} tabs={tabs} />
+              {!app.apkMode && (
+                <div
+                  className={cn(
+                    "flex min-h-0 flex-1 flex-col",
+                    app.panel !== "audit" && "hidden",
+                  )}
+                >
+                  <AuditPanel app={app} tabs={tabs} />
+                </div>
               )}
+              <div
+                className={cn(
+                  "flex min-h-0 flex-1 flex-col",
+                  app.panel !== "logs" && "hidden",
+                )}
+              >
+                <LogPanel app={app} tabs={tabs} active={app.panel === "logs"} />
+              </div>
             </Panel>
           </section>
         </main>

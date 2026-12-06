@@ -38,7 +38,7 @@ export function AuditPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
               variant="ghost"
               size="icon-sm"
               aria-label="重新检查"
-              disabled={!app.bundle || audit.kind === "loading"}
+              disabled={app.bundle?.kind !== "aab" || audit.kind === "loading"}
               onClick={app.rerunAudit}
               className="-mr-2 text-muted-foreground hover:text-foreground"
             >

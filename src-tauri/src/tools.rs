@@ -7,9 +7,12 @@ use std::{
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{process, settings};
+use crate::{
+    process::{self, Cancellation},
+    settings,
+};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Toolchain {
     pub adb: Option<PathBuf>,
     pub java: Option<PathBuf>,
@@ -56,6 +59,25 @@ impl Toolchain {
         self.adb.is_some() && self.java.is_some() && self.bundletool.is_some()
     }
 
+    pub fn has_adb(&self) -> bool {
+        self.adb.as_deref().is_some_and(is_executable)
+    }
+
+    pub fn has_keytool(&self) -> bool {
+        self.keytool.as_deref().is_some_and(is_executable)
+    }
+
+    pub fn has_jarsigner(&self) -> bool {
+        self.jarsigner.as_deref().is_some_and(is_executable)
+    }
+
+    pub fn has_install_tools(&self, need_jarsigner: bool) -> bool {
+        self.has_adb()
+            && self.java.as_deref().is_some_and(is_executable)
+            && self.bundletool.as_deref().is_some_and(Path::is_file)
+            && (!need_jarsigner || self.has_jarsigner())
+    }
+
     pub fn scan(&self) -> Result<Vec<Device>> {
         let adb = self
             .adb
@@ -63,10 +85,6 @@ impl Toolchain {
             .context("找不到 adb，请检查工具链设置")?;
         scan_devices(adb)
     }
-}
-
-pub fn discover_adb() -> Option<PathBuf> {
-    find_adb(&runtime_roots())
 }
 
 fn find_adb(roots: &[PathBuf]) -> Option<PathBuf> {
@@ -107,9 +125,19 @@ fn runtime_tool(roots: &[PathBuf], name: &str, directory: &str) -> Option<PathBu
 }
 
 pub(crate) fn scan_devices(adb: &Path) -> Result<Vec<Device>> {
+    scan_devices_with(adb, &Cancellation::default())
+}
+
+pub(crate) fn scan_devices_with(adb: &Path, cancel: &Cancellation) -> Result<Vec<Device>> {
     let mut command = process::command(adb);
     command.args(["devices", "-l"]);
-    let output = process::capture_stdout(command, "adb 获取设备列表失败", Duration::from_secs(15))?;
+    let output = process::capture_stdout_with(
+        command,
+        "adb 获取设备列表失败",
+        Duration::from_secs(15),
+        cancel,
+        &[],
+    )?;
     Ok(parse_devices(&output))
 }
 

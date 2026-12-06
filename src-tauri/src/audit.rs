@@ -41,6 +41,8 @@ const BILLING_META_DATA: &str = "com.google.android.play.billingclient.version";
 const BILLING_PROPERTIES: &str = "base/root/billing.properties";
 /// Program headers of a sane shared library fit well within this.
 const MAX_ELF_HEADER: u64 = 1024 * 1024;
+const MAX_R8_SIZE: u64 = 16 * 1024 * 1024;
+const MAX_BILLING_PROPERTIES_SIZE: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -127,63 +129,73 @@ pub fn audit(path: &Path, keytool: Option<&Path>, cancel: &Cancellation) -> Resu
     let file = File::open(path).context("无法打开 AAB 文件")?;
     let mut archive =
         ZipArchive::new(BufReader::new(file)).context("文件不是有效的 ZIP/AAB 文件")?;
-    let manifest = aab::read_manifest_tree(&aab::read_manifest_bytes(&mut archive)?)
-        .context("无法解析 AndroidManifest.xml")?;
 
-    let mut dex_bytes = 0;
-    let mut signed = false;
-    let mut libraries = Vec::new();
-    for index in 0..archive.len() {
-        cancel.check()?;
-        // Opening an entry seeks to its local header. Only open entries whose
-        // sizes or contents are part of the report.
-        let name = archive.name_for_index(index).context("找不到 AAB 条目")?;
-        if is_dex(name) {
-            dex_bytes += archive.by_index_raw(index)?.size();
-        } else if is_signature_block(name) {
-            signed = true;
-        } else if let Some(abi) = native_abi(name) {
-            let path = name.to_owned();
-            let abi = abi.to_owned();
-            let alignment = if is_64_bit(&abi) {
-                elf_load_alignment(archive.by_index(index)?)
+    // Inspect in-memory central directory names first so we can launch keytool
+    // in parallel with ZIP decompression and ELF alignment checks.
+    let signed = (0..archive.len())
+        .filter_map(|index| archive.name_for_index(index))
+        .any(aab::is_signature_block);
+
+    let (manifest, dex_bytes, libraries, r8, billing_properties, signers) =
+        std::thread::scope(|scope| -> Result<_> {
+            let signer_task = if signed {
+                keytool.map(|keytool| {
+                    scope.spawn(move || signature::bundle_signers(path, keytool, cancel))
+                })
             } else {
                 None
             };
-            libraries.push(NativeLibrary {
-                path,
-                abi,
-                alignment,
-            });
-        }
-    }
-    let r8 = match archive.by_name(R8_METADATA) {
-        Ok(mut entry) => {
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes).context("无法读取 r8.json")?;
-            Some(bytes)
-        }
-        Err(zip::result::ZipError::FileNotFound) => None,
-        Err(error) => return Err(error).context("无法读取 r8.json"),
-    };
-    let billing_properties = match archive.by_name(BILLING_PROPERTIES) {
-        Ok(mut entry) => {
-            let mut text = String::new();
-            entry
-                .read_to_string(&mut text)
-                .context("无法读取 billing.properties")?;
-            Some(text)
-        }
-        Err(zip::result::ZipError::FileNotFound) => None,
-        Err(error) => return Err(error).context("无法读取 billing.properties"),
-    };
-    let signers = if !signed {
-        Ok(None)
-    } else if let Some(keytool) = keytool {
-        signature::bundle_signers(path, keytool, cancel).map(Some)
-    } else {
-        Err(anyhow::anyhow!("未找到 keytool，无法读取签名证书"))
-    };
+
+            let manifest = aab::read_manifest_tree(&aab::read_manifest_bytes(&mut archive)?)
+                .context("无法解析 AndroidManifest.xml")?;
+
+            let mut dex_bytes = 0;
+            let mut libraries = Vec::new();
+            for index in 0..archive.len() {
+                cancel.check()?;
+                // Opening an entry seeks to its local header. Only open entries whose
+                // sizes or contents are part of the report.
+                let name = archive.name_for_index(index).context("找不到 AAB 条目")?;
+                if is_dex(name) {
+                    dex_bytes += archive.by_index_raw(index)?.size();
+                } else if let Some(abi) = native_abi(name) {
+                    let path = name.to_owned();
+                    let abi = abi.to_owned();
+                    let alignment = if is_64_bit(&abi) {
+                        elf_load_alignment(archive.by_index(index)?)
+                    } else {
+                        None
+                    };
+                    libraries.push(NativeLibrary {
+                        path,
+                        abi,
+                        alignment,
+                    });
+                }
+            }
+            let r8 = read_optional_entry(&mut archive, R8_METADATA, MAX_R8_SIZE, "r8.json")?;
+            let billing_properties = read_optional_entry(
+                &mut archive,
+                BILLING_PROPERTIES,
+                MAX_BILLING_PROPERTIES_SIZE,
+                "billing.properties",
+            )?
+            .map(|bytes| String::from_utf8(bytes).context("无法读取 billing.properties"))
+            .transpose()?;
+
+            let signers = if !signed {
+                Ok(None)
+            } else if let Some(task) = signer_task {
+                match task.join() {
+                    Ok(result) => result.map(Some),
+                    Err(_) => Err(anyhow::anyhow!("读取签名证书任务异常中止")),
+                }
+            } else {
+                Err(anyhow::anyhow!("未找到 keytool，无法读取签名证书"))
+            };
+
+            Ok((manifest, dex_bytes, libraries, r8, billing_properties, signers))
+        })?;
     cancel.check()?;
 
     let mut checks = vec![
@@ -202,22 +214,30 @@ pub fn audit(path: &Path, keytool: Option<&Path>, cancel: &Cancellation) -> Resu
     Ok(Report { checks })
 }
 
+fn read_optional_entry<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    entry_name: &str,
+    max_size: u64,
+    label: &str,
+) -> Result<Option<Vec<u8>>> {
+    match archive.by_name(entry_name) {
+        Ok(entry) => {
+            let mut bytes = Vec::new();
+            entry
+                .take(max_size + 1)
+                .read_to_end(&mut bytes)
+                .with_context(|| format!("无法读取 {label}"))?;
+            anyhow::ensure!(bytes.len() as u64 <= max_size, "{label} 过大");
+            Ok(Some(bytes))
+        }
+        Err(zip::result::ZipError::FileNotFound) => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("无法读取 {label}")),
+    }
+}
+
 fn is_dex(name: &str) -> bool {
     // `<module>/dex/classesN.dex`
     name.split('/').nth(1) == Some("dex") && name.ends_with(".dex")
-}
-
-fn is_signature_block(name: &str) -> bool {
-    if !name
-        .get(..9)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("META-INF/"))
-    {
-        return false;
-    }
-    let upper = name.to_ascii_uppercase();
-    [".RSA", ".DSA", ".EC"]
-        .iter()
-        .any(|ext| upper.ends_with(ext))
 }
 
 /// `<module>/lib/<abi>/<name>.so` → `<abi>`.
@@ -426,7 +446,10 @@ fn page_size_check(libraries: &[NativeLibrary]) -> Check {
         .filter(|library| !library.alignment.is_some_and(|align| align >= PAGE_16K))
         .map(|library| {
             let detail = match library.alignment {
-                Some(align) => format!("LOAD 段对齐 {} KB", align / 1024),
+                Some(align) if align >= 1024 && align % 1024 == 0 => {
+                    format!("LOAD 段对齐 {} KB", align / 1024)
+                }
+                Some(align) => format!("LOAD 段对齐 {align} B"),
                 None => "无法读取 ELF 头".into(),
             };
             item(library.path.clone(), detail, Status::Fail)
@@ -894,8 +917,9 @@ mod tests {
         );
         assert_eq!(native_abi("feature/lib/x86/libbar.so"), Some("x86"));
         assert_eq!(native_abi("base/assets/lib/arm64-v8a/libfoo.so"), None);
-        assert!(is_signature_block("META-INF/UPLOAD.RSA"));
-        assert!(!is_signature_block("META-INF/MANIFEST.MF"));
+        assert!(aab::is_signature_block("META-INF/UPLOAD.RSA"));
+        assert!(aab::is_signature_block("meta-inf/upload.ec"));
+        assert!(!aab::is_signature_block("META-INF/MANIFEST.MF"));
     }
 
     fn library(abi: &str, alignment: Option<u64>) -> NativeLibrary {
@@ -920,9 +944,15 @@ mod tests {
         assert_eq!(abi_check(&both).status, Status::Pass);
         assert_eq!(page_size_check(&both).status, Status::Pass);
 
-        let legacy = page_size_check(&[library("arm64-v8a", Some(4096)), library("x86_64", None)]);
+        let legacy = page_size_check(&[
+            library("arm64-v8a", Some(4096)),
+            library("arm64-v8a", Some(8)),
+            library("x86_64", None),
+        ]);
         assert_eq!(legacy.status, Status::Fail);
-        assert_eq!(legacy.items.len(), 2);
+        assert_eq!(legacy.items.len(), 3);
+        assert_eq!(legacy.items[0].detail, "LOAD 段对齐 4 KB");
+        assert_eq!(legacy.items[1].detail, "LOAD 段对齐 8 B");
     }
 
     #[test]

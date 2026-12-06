@@ -10,8 +10,10 @@ mod settings;
 mod signature;
 mod tools;
 
+use tauri::Manager;
+
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::Tasks::default())
         .invoke_handler(tauri::generate_handler![
@@ -24,6 +26,8 @@ fn main() {
             commands::inspect_bundle,
             commands::audit_bundle,
             commands::cancel_audit,
+            commands::cancel_signature,
+            commands::cancel_aliases,
             commands::keystore_credentials,
             commands::scan,
             commands::compare_signature,
@@ -33,6 +37,12 @@ fn main() {
             commands::clean_temporary_files,
             commands::write_text_file,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("failed to start BundleDock");
+
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            handle.state::<commands::Tasks>().cancel_all();
+        }
+    });
 }

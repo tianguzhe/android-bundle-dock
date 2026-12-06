@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
 use crate::{
+    aab,
     process::{self, Cancellation},
     settings::Signing,
 };
@@ -44,25 +45,71 @@ pub fn compare(
 ) -> Result<Comparison> {
     let keystore = signing.validate()?;
     let password = signing.credentials.password.as_deref().unwrap_or_default();
-    let mut list = jdk_command(keytool);
-    list.args(["-list", "-v", "-keystore"])
-        .arg(keystore)
-        .arg("-alias")
-        .arg(&signing.credentials.alias)
-        .args(["-storepass:env", "AAB_INSTALLER_STORE_PASSWORD"])
-        .env("AAB_INSTALLER_STORE_PASSWORD", password);
-    let entry = capture(list, "无法读取 Keystore 中所选别名", cancel, &[password])?;
-    ensure!(
-        entry
-            .lines()
-            .any(|line| line.trim() == "Entry type: PrivateKeyEntry"),
-        "所选别名不含签名私钥"
-    );
-    let selected = leaf_certificate(&entry).context("无法读取 Keystore 证书的 SHA-256 指纹")?;
+    let alias = signing.credentials.alias.as_str();
+    let likely_signed = aab::has_signature_block(aab);
 
-    let mut verify = jdk_command(jarsigner);
-    verify.arg("-verify").arg(aab);
-    let verification = capture(verify, "AAB 签名验证失败", cancel, &[])?;
+    // Run independent JVM invocations concurrently and abort siblings if the
+    // keystore lookup or jarsigner verification fails early.
+    let scope_cancel = cancel.child();
+    let (keystore_result, verify_result, signers_result) = std::thread::scope(|scope| {
+        let keystore_task = scope.spawn(|| {
+            let mut list = jdk_command(keytool);
+            list.args(["-list", "-v", "-keystore"])
+                .arg(keystore)
+                .arg("-alias")
+                .arg(alias)
+                .args(["-storepass:env", "AAB_INSTALLER_STORE_PASSWORD"])
+                .env("AAB_INSTALLER_STORE_PASSWORD", password);
+            let result = capture(
+                list,
+                "无法读取 Keystore 中所选别名",
+                &scope_cancel,
+                &[password],
+            )
+            .and_then(|entry| {
+                ensure!(
+                    entry
+                        .lines()
+                        .any(|line| line.trim() == "Entry type: PrivateKeyEntry"),
+                    "所选别名不含签名私钥"
+                );
+                leaf_certificate(&entry).context("无法读取 Keystore 证书的 SHA-256 指纹")
+            });
+            if result.is_err() {
+                scope_cancel.request();
+            }
+            result
+        });
+
+        let verify_task = scope.spawn(|| {
+            let mut verify = jdk_command(jarsigner);
+            verify.arg("-verify").arg(aab);
+            let result = capture(verify, "AAB 签名验证失败", &scope_cancel, &[]);
+            if result.is_err() {
+                scope_cancel.request();
+            }
+            result
+        });
+
+        let signers_task = likely_signed
+            .then(|| scope.spawn(|| bundle_signers(aab, keytool, &scope_cancel)));
+
+        let keystore_result = keystore_task
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("读取 Keystore 证书任务异常中止")));
+        let verify_result = verify_task
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("AAB 签名验证任务异常中止")));
+        let signers_result = signers_task.map(|task| {
+            task.join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("读取 AAB 签名证书任务异常中止")))
+        });
+        (keystore_result, verify_result, signers_result)
+    });
+
+    cancel.check()?;
+    let selected = keystore_result?;
+    let verification = verify_result?;
     if verification
         .lines()
         .any(|line| line.trim() == "jar is unsigned.")
@@ -81,7 +128,10 @@ pub fn compare(
         "AAB 的签名无法覆盖整个文件"
     );
 
-    let bundle = bundle_signers(aab, keytool, cancel)?;
+    let bundle = match signers_result {
+        Some(result) => result?,
+        None => bundle_signers(aab, keytool, cancel)?,
+    };
     let verdict = if bundle.iter().all(|signer| signer.sha256 == selected.sha256) {
         Verdict::Match
     } else {

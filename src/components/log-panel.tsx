@@ -13,7 +13,15 @@ import { cn } from "@/lib/utils";
 /** Distance from the bottom (px) within which new lines keep the view pinned. */
 const PIN_THRESHOLD = 48;
 
-export function LogPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
+export function LogPanel({
+  app,
+  tabs,
+  active,
+}: {
+  app: Installer;
+  tabs: ReactNode;
+  active: boolean;
+}) {
   const { logs } = app;
   const viewport = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -23,8 +31,8 @@ export function LogPanel({ app, tabs }: { app: Installer; tabs: ReactNode }) {
   // scrolling up to read earlier lines is not interrupted.
   useLayoutEffect(() => {
     const element = viewport.current;
-    if (element && pinned.current) element.scrollTop = element.scrollHeight;
-  }, [logs]);
+    if (active && element && pinned.current) element.scrollTop = element.scrollHeight;
+  }, [logs, active]);
 
   const scrollToEnd = () => {
     const element = viewport.current;
@@ -110,7 +118,7 @@ const LogBlock = memo(function LogBlock({
             isErrorLine(line) && "bg-destructive/8 text-destructive",
           )}
         >
-          <span className="w-7 shrink-0 text-right text-muted-foreground/50 select-none">
+          <span className="min-w-8 shrink-0 text-right text-muted-foreground/50 tabular-nums select-none">
             {start + index}
           </span>
           <span className="min-w-0">{line}</span>

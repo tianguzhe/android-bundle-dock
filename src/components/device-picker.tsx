@@ -152,7 +152,12 @@ function DeviceDialog({
         </div>
 
         <div className="flex justify-end">
-          <Button variant="outline" size="sm" disabled={app.scanning} onClick={() => app.scan()}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={app.scanning || app.busy}
+            onClick={() => app.scan()}
+          >
             <RefreshCwIcon className={cn(app.scanning && "animate-spin")} />
             {app.scanning ? "正在刷新…" : "刷新设备"}
           </Button>

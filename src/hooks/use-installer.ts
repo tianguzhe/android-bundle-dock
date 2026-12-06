@@ -94,16 +94,15 @@ function useTauriSubscription(subscribe: () => Promise<() => void>) {
 function useLogBuffer() {
   const [logs, setLogs] = useState(EMPTY_LOG_BUFFER);
   const pending = useRef<string[]>([]);
-  const scheduled = useRef(false);
+  const rafId = useRef<number | null>(null);
 
   const add = useCallback((lines: string | string[]) => {
     for (const line of typeof lines === "string" ? [lines] : lines) {
       pending.current.push(line);
     }
-    if (scheduled.current) return;
-    scheduled.current = true;
-    requestAnimationFrame(() => {
-      scheduled.current = false;
+    if (rafId.current !== null) return;
+    rafId.current = requestAnimationFrame(() => {
+      rafId.current = null;
       const batch = pending.current;
       pending.current = [];
       setLogs((previous) => appendLogLines(previous, batch));
@@ -111,9 +110,23 @@ function useLogBuffer() {
   }, []);
 
   const clear = useCallback(() => {
+    if (rafId.current !== null) {
+      cancelAnimationFrame(rafId.current);
+      rafId.current = null;
+    }
     pending.current = [];
     setLogs(EMPTY_LOG_BUFFER);
   }, []);
+
+  useEffect(
+    () => () => {
+      if (rafId.current !== null) {
+        cancelAnimationFrame(rafId.current);
+        rafId.current = null;
+      }
+    },
+    [],
+  );
 
   return { logs, add, clear };
 }
@@ -155,6 +168,8 @@ export function useInstaller() {
 
   const closeAfterInstall = useRef(false);
   const latestDeviceSerial = useRef<string | null>(null);
+  const persistQueue = useRef(Promise.resolve());
+  const pendingSettingsCount = useRef(0);
   const passwordInput = useRef<HTMLInputElement>(null);
   const aliasSelect = useRef<HTMLButtonElement>(null);
 
@@ -204,41 +219,57 @@ export function useInstaller() {
     setKeyPassword(credentials.keyPassword ?? credentials.password ?? "");
   };
 
-  const persist = async (change: () => Promise<SettingsView>, success?: string) => {
-    if (settingsPending) return;
+  const persist = (
+    change: () => Promise<SettingsView>,
+    options?: { success?: string; onError?: () => void },
+  ) => {
+    pendingSettingsCount.current += 1;
     setSettingsPending(true);
-    try {
-      const next = await change();
-      setSettings(next);
-      setThemeMode(next.themeMode);
-      if (success) toast.success(success);
-    } catch (reason) {
-      toast.error(api.errorMessage(reason));
-    } finally {
-      setSettingsPending(false);
-    }
+    const task = persistQueue.current.then(async () => {
+      try {
+        const next = await change();
+        setSettings(next);
+        if (pendingSettingsCount.current === 1) {
+          setThemeMode(next.themeMode);
+        }
+        if (options?.success) toast.success(options.success);
+      } catch (reason) {
+        options?.onError?.();
+        toast.error(api.errorMessage(reason));
+      } finally {
+        pendingSettingsCount.current -= 1;
+        if (pendingSettingsCount.current === 0) setSettingsPending(false);
+      }
+    });
+    persistQueue.current = task;
+    return task;
   };
 
   const setTheme = (mode: Appearance) => {
+    const previous = themeMode;
     setThemeMode(mode);
-    void persist(() => api.setTheme(mode));
+    void persist(() => api.setTheme(mode), {
+      onError: () => setThemeMode(previous),
+    });
   };
 
   const toggleTheme = () => setTheme(dark ? "light" : "dark");
 
   const setSigningMode = (mode: SigningMode) => {
     if (!editable || apkMode || mode === signingMode) return;
+    const previous = signingMode;
     setSigningModeState(mode);
-    void persist(() => api.setSigningMode(mode));
+    void persist(() => api.setSigningMode(mode), {
+      onError: () => setSigningModeState(previous),
+    });
   };
 
   const saveSigning = () => {
     if (!editable || apkMode) return;
     const pkg = bundle?.package ?? null;
-    void persist(
-      () => api.saveSigning(currentSigning(), pkg),
-      pkg ? "已按应用包名保存签名配置" : "已保存签名配置",
-    );
+    void persist(() => api.saveSigning(currentSigning(), pkg), {
+      success: pkg ? "已按应用包名保存签名配置" : "已保存签名配置",
+    });
   };
 
   // ---- Devices -----------------------------------------------------------
@@ -293,7 +324,9 @@ export function useInstaller() {
     setAudit({ kind: "loading" });
     try {
       const report = await api.auditBundle(path);
-      if (report && request === auditRequest.current) setAudit({ kind: "done", report });
+      if (request === auditRequest.current) {
+        setAudit(report ? { kind: "done", report } : { kind: "idle" });
+      }
     } catch (reason) {
       if (request === auditRequest.current) {
         setAudit({ kind: "failed", message: api.errorMessage(reason) });
@@ -381,13 +414,13 @@ export function useInstaller() {
       );
     } catch (reason) {
       toast.error(api.errorMessage(reason));
-    } finally {
+    }
+    if (!path) {
       setFilePending(false);
+      return;
     }
-    if (path) {
-      if (kind === "bundle") void loadBundle(path);
-      else void loadKeystore(path);
-    }
+    if (kind === "bundle") void loadBundle(path);
+    else void loadKeystore(path);
   };
 
   const onDragDrop = useEffectEvent((event: DragDropEvent) => {
@@ -431,12 +464,20 @@ export function useInstaller() {
       ? signatureResult.status
       : { kind: "checking" };
 
+  const keytoolPath = tools?.keytool ?? null;
+  const jarsignerPath = tools?.jarsigner ?? null;
+
   useEffect(() => {
-    if (!signatureKey || !bundle) return;
+    if (!signatureKey || !bundle) {
+      api.cancelSignature().catch(console.error);
+      return;
+    }
     let stale = false;
+    let started = false;
     const signing = currentSigning();
     // Debounce typing; keytool spawns are comparatively expensive.
     const timer = setTimeout(() => {
+      started = true;
       api
         .compareSignature(bundle.path, signing)
         .then((comparison) => {
@@ -456,10 +497,11 @@ export function useInstaller() {
     return () => {
       stale = true;
       clearTimeout(timer);
+      if (started) api.cancelSignature().catch(console.error);
     };
-    // currentSigning() is fully described by signatureKey; tools re-run the
-    // check after a rescan finds a JDK.
-  }, [signatureKey, tools]);
+    // currentSigning() is fully described by signatureKey; JDK tool paths
+    // re-run the check only when a rescan actually discovers or changes them.
+  }, [signatureKey, keytoolPath, jarsignerPath]);
 
   // ---- Keystore aliases --------------------------------------------------
 
@@ -477,10 +519,15 @@ export function useInstaller() {
       : { kind: "loading" };
 
   useEffect(() => {
-    if (!aliasKey || !keystore) return;
+    if (!aliasKey || !keystore) {
+      api.cancelAliases().catch(console.error);
+      return;
+    }
     let stale = false;
+    let started = false;
     // Wait for typing to settle; each attempt spawns keytool.
     const timer = setTimeout(() => {
+      started = true;
       api
         .listAliases(keystore, password)
         .then((found) => {
@@ -500,9 +547,11 @@ export function useInstaller() {
     return () => {
       stale = true;
       clearTimeout(timer);
+      if (started) api.cancelAliases().catch(console.error);
     };
-    // keystore/password are fully described by aliasKey; tools re-run after a rescan.
-  }, [aliasKey, tools]);
+    // keystore/password are fully described by aliasKey; keytoolPath re-runs
+    // only when a rescan actually discovers or changes keytool.
+  }, [aliasKey, keytoolPath]);
 
   // ---- Install -----------------------------------------------------------
 
@@ -512,12 +561,16 @@ export function useInstaller() {
   } | null>(null);
   const [signingIssue, setSigningIssue] = useState<string | null>(null);
 
-  const startInstall = async (removeMapping: boolean, serial: string) => {
+  const startInstall = async (
+    removeMapping: boolean,
+    serial: string,
+    { afterValidation = false } = {},
+  ) => {
     if (latestDeviceSerial.current !== serial) {
       toast("目标设备已变化，请确认后重新开始安装");
       return;
     }
-    if (!editable || scanning || !bundle || !selectedDevice) return;
+    if ((!afterValidation && !editable) || busy || scanning || !bundle || !selectedDevice) return;
     const version = versionLabel(bundle);
     const resultText = `${bundle.appName ?? bundle.package ?? bundle.name}${version ? ` ${version}` : ""} 已安装到 ${selectedDevice.name}`;
     setBusy(true);
@@ -577,19 +630,22 @@ export function useInstaller() {
       return;
     }
     setCheckingSigning(true);
+    let valid = false;
     try {
       const issue = await api.validateSigning(currentSigning());
       if (issue) {
         setSigningIssue(issue);
-        return;
+      } else {
+        valid = true;
       }
     } catch (reason) {
       toast.error(api.errorMessage(reason));
-      return;
     } finally {
       setCheckingSigning(false);
     }
-    void startInstall(removeMapping, selectedDevice.serial);
+    if (valid) {
+      void startInstall(removeMapping, selectedDevice.serial, { afterValidation: true });
+    }
   };
 
   const confirmDebug = () => {
@@ -600,8 +656,9 @@ export function useInstaller() {
   };
 
   const resolveSigningIssue = () => {
+    const issue = signingIssue;
     setSigningIssue(null);
-    if (!keystore) {
+    if (!keystore || issue?.includes("Keystore 文件") || issue?.includes("找不到所选 Keystore")) {
       void pickFile("keystore");
       return;
     }
@@ -660,8 +717,9 @@ export function useInstaller() {
       setFilePending(false);
     }
     if (path) {
+      toast.success("日志已导出");
       const directory = await dirname(path);
-      void persist(() => api.setLogDirectory(directory), "日志已导出");
+      void persist(() => api.setLogDirectory(directory));
     }
   };
 
@@ -682,7 +740,7 @@ export function useInstaller() {
     }
     if (directory) {
       const chosen = directory;
-      void persist(() => api.setLogDirectory(chosen), "日志目录已更新");
+      void persist(() => api.setLogDirectory(chosen), { success: "日志目录已更新" });
     }
   };
 

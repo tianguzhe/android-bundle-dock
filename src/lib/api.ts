@@ -35,6 +35,7 @@ export const scan = () => invoke<ScanResult>("scan");
 /** Resolves to `null` when a newer comparison superseded this one. */
 export const compareSignature = (aab: string, signing: Signing) =>
   invoke<Comparison | null>("compare_signature", { aab, signing });
+export const cancelSignature = () => invoke<void>("cancel_signature");
 
 export const startInstall = (request: InstallRequest) =>
   invoke<InstallOutcome>("start_install", { request });
@@ -48,6 +49,7 @@ export const errorMessage = (error: unknown) =>
 /** Resolves to `null` when a newer request superseded this one. */
 export const listAliases = (keystore: string, password: string) =>
   invoke<string[] | null>("list_aliases", { keystore, password });
+export const cancelAliases = () => invoke<void>("cancel_aliases");
 /** Resolves to `null` when the audit was cancelled or superseded. */
 export const auditBundle = (path: string) => invoke<AuditReport | null>("audit_bundle", { path });
 export const cancelAudit = () => invoke<void>("cancel_audit");

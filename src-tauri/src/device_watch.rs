@@ -17,7 +17,11 @@ pub fn watch(adb: &Path, cancellation: &Cancellation, mut emit: impl FnMut(Resul
             break;
         }
         // Older ADB clients can lack track-devices. Poll while retrying the subscription.
-        emit(tools::scan_devices(adb));
+        let snapshot = tools::scan_devices_with(adb, cancellation);
+        if cancellation.is_cancelled() {
+            break;
+        }
+        emit(snapshot);
         for _ in 0..RETRY_INTERVAL.as_millis() / CANCEL_POLL.as_millis() {
             if cancellation.is_cancelled() {
                 return;
@@ -55,7 +59,8 @@ fn track(
             break Err(error);
         }
         match receiver.recv_timeout(CANCEL_POLL) {
-            Ok(Ok(devices)) => emit(Ok(devices)),
+            Ok(Ok(devices)) if !cancellation.is_cancelled() => emit(Ok(devices)),
+            Ok(Ok(_)) => break Err(crate::process::Cancelled.into()),
             Ok(Err(error)) => break Err(error),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break Ok(()),

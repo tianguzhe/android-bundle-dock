@@ -14,7 +14,7 @@ use crate::{
     aab,
     process::{self, Cancellation},
     settings::{self, Credentials, Signing, SigningMode},
-    tools::{Device, Toolchain, discover_adb},
+    tools::{Device, Toolchain},
 };
 
 const TEMP_PREFIX: &str = "aab-installer-rust-";
@@ -76,6 +76,7 @@ pub struct Request {
 pub fn run_apk(
     apk: &Path,
     device: &Device,
+    tools: &Toolchain,
     cancel: &Cancellation,
     emit: impl Fn(Event),
 ) -> Result<()> {
@@ -90,11 +91,11 @@ pub fn run_apk(
     ensure!(device.ready(), "请选择一台已授权的 Android 设备");
 
     emit(Event::Stage(Stage::Tools));
-    let adb = discover_adb().context("找不到 adb")?;
+    let adb = tools.adb.as_deref().context("找不到 adb")?;
     emit(Event::Log(vec![format!("adb：{}", adb.display())]));
 
     emit(Event::Stage(Stage::Installing));
-    let mut command = process::command(&adb);
+    let mut command = process::command(adb);
     command
         .args(["-s", &device.serial, "install", "-r"])
         .arg(apk);
@@ -105,7 +106,12 @@ pub fn run_apk(
     Ok(())
 }
 
-pub fn run(request: Request, cancel: &Cancellation, emit: impl Fn(Event)) -> Result<()> {
+pub fn run(
+    request: Request,
+    tools: &Toolchain,
+    cancel: &Cancellation,
+    emit: impl Fn(Event),
+) -> Result<()> {
     let stage = |stage| emit(Event::Stage(stage));
     let log = |line| emit(Event::Log(vec![line]));
     stage(Stage::Validating);
@@ -117,7 +123,6 @@ pub fn run(request: Request, cancel: &Cancellation, emit: impl Fn(Event)) -> Res
     fs2::FileExt::lock_exclusive(&lease)?;
 
     stage(Stage::Tools);
-    let tools = Toolchain::discover();
     let adb = tools.adb.as_deref().context("找不到 adb")?;
     let java = tools.java.as_deref().context("找不到 Java")?;
     let bundletool = tools

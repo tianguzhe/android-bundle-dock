@@ -3,6 +3,7 @@ import {
   CircleCheckIcon,
   CircleXIcon,
   FolderOpenIcon,
+  LoaderCircleIcon,
   MonitorIcon,
   MoonIcon,
   RefreshCwIcon,
@@ -93,7 +94,9 @@ export function SettingsDialog({
                   !tools && "bg-secondary text-muted-foreground",
                 )}
               >
-                {tools?.ready ? (
+                {!tools ? (
+                  <LoaderCircleIcon className="size-3.5 animate-spin" />
+                ) : tools.ready ? (
                   <CircleCheckIcon className="size-3.5" />
                 ) : (
                   <CircleXIcon className="size-3.5" />
@@ -110,7 +113,7 @@ export function SettingsDialog({
                   className="flex h-9 items-center gap-3 border-b border-background px-3 text-small last:border-b-0"
                 >
                   <span className="w-20 shrink-0 font-medium">{name}</span>
-                  <PathText path={path ?? null} />
+                  <PathText path={path ?? null} pending={!tools} />
                 </div>
               ))}
             </div>
@@ -194,8 +197,14 @@ function Row({ title, detail, action }: { title: string; detail: ReactNode; acti
   );
 }
 
-function PathText({ path }: { path: string | null }) {
-  if (!path) return <span className="text-destructive/80">未找到</span>;
+function PathText({ path, pending = false }: { path: string | null; pending?: boolean }) {
+  if (!path) {
+    return pending ? (
+      <span className="text-muted-foreground">检查中…</span>
+    ) : (
+      <span className="text-destructive/80">未找到</span>
+    );
+  }
   return (
     <Hint content={path}>
       <span
