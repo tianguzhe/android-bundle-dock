@@ -6,6 +6,7 @@ mod commands;
 mod device_watch;
 mod install;
 mod process;
+mod roomdrop;
 mod settings;
 mod signature;
 mod tools;
@@ -36,7 +37,26 @@ fn main() {
             commands::cancel_install,
             commands::clean_temporary_files,
             commands::write_text_file,
+            roomdrop::toggle_roomdrop,
         ])
+        .setup(|app| {
+            if let Some(main_win) = app.get_webview_window("main") {
+                let handle = app.handle().clone();
+                main_win.on_window_event(move |event| match event {
+                    tauri::WindowEvent::Moved(_) => {
+                        roomdrop::on_main_moved(&handle);
+                    }
+                    tauri::WindowEvent::Resized(_) => {
+                        roomdrop::on_main_resized(&handle);
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        roomdrop::destroy_roomdrop(&handle);
+                    }
+                    _ => {}
+                });
+            }
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("failed to start BundleDock");
 

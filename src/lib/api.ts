@@ -53,3 +53,4 @@ export const cancelAliases = () => invoke<void>("cancel_aliases");
 /** Resolves to `null` when the audit was cancelled or superseded. */
 export const auditBundle = (path: string) => invoke<AuditReport | null>("audit_bundle", { path });
 export const cancelAudit = () => invoke<void>("cancel_audit");
+export const toggleRoomDrop = () => invoke<boolean>("toggle_roomdrop");

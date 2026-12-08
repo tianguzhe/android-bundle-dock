@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Toaster } from "sonner";
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useState } from "react";
+import { Toaster, toast } from "sonner";
 
 import { ActionBar } from "@/components/action-bar";
 import { AuditPanel } from "@/components/audit-panel";
@@ -14,17 +15,40 @@ import { Panel } from "@/components/step";
 import { TitleBar } from "@/components/title-bar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInstaller } from "@/hooks/use-installer";
+import * as api from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export function App() {
   const app = useInstaller();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [roomDropOpen, setRoomDropOpen] = useState(false);
   const tabs = <PanelTabs app={app} />;
+
+  useEffect(() => {
+    const registration = listen<boolean>("roomdrop-visibility", (event) => {
+      setRoomDropOpen(event.payload);
+    });
+    return () => {
+      registration.then((unlisten) => unlisten()).catch(console.error);
+    };
+  }, []);
+
+  const toggleRoomDrop = useCallback(() => {
+    api
+      .toggleRoomDrop()
+      .then((visible) => setRoomDropOpen(visible))
+      .catch((reason) => toast.error(api.errorMessage(reason)));
+  }, []);
 
   return (
     <TooltipProvider>
       <div className="flex h-full flex-col">
-        <TitleBar app={app} onOpenSettings={() => setSettingsOpen(true)} />
+        <TitleBar
+          app={app}
+          roomDropOpen={roomDropOpen}
+          onToggleRoomDrop={toggleRoomDrop}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
         <main className="flex min-h-0 flex-1 gap-4 px-4 pb-4">
           {/* Inputs, in the order they are chosen; the device sits in the title bar. */}
           <aside className="flex w-[clamp(19rem,32vw,23rem)] shrink-0 flex-col gap-3">

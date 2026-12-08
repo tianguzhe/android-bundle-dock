@@ -209,6 +209,7 @@ dependencies = [
  "anyhow",
  "fs2",
  "libc",
+ "objc2-app-kit",
  "prost",
  "quick-xml 0.39.4",
  "serde",

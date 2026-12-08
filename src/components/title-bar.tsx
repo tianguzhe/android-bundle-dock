@@ -1,4 +1,4 @@
-import { MoonIcon, SettingsIcon, SunIcon } from "lucide-react";
+import { MoonIcon, SendIcon, SettingsIcon, SunIcon } from "lucide-react";
 
 import { DevicePicker } from "@/components/device-picker";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,17 @@ import { cn } from "@/lib/utils";
 // macOS draws traffic lights over the web content (titleBarStyle: Overlay).
 const isMac = navigator.userAgent.includes("Mac");
 
-export function TitleBar({ app, onOpenSettings }: { app: Installer; onOpenSettings: () => void }) {
+export function TitleBar({
+  app,
+  roomDropOpen,
+  onToggleRoomDrop,
+  onOpenSettings,
+}: {
+  app: Installer;
+  roomDropOpen: boolean;
+  onToggleRoomDrop: () => void;
+  onOpenSettings: () => void;
+}) {
   return (
     <header
       data-tauri-drag-region
@@ -26,6 +36,22 @@ export function TitleBar({ app, onOpenSettings }: { app: Installer; onOpenSettin
       </div>
       <DevicePicker app={app} />
       <span className="mx-1.5 h-4 w-px bg-border" />
+      <Hint content={roomDropOpen ? "隐藏 RoomDrop 快传" : "打开 RoomDrop 快传"}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cn(
+            "text-muted-foreground hover:text-foreground",
+            roomDropOpen &&
+              "bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground",
+          )}
+          onClick={onToggleRoomDrop}
+          aria-label={roomDropOpen ? "隐藏 RoomDrop 快传" : "打开 RoomDrop 快传"}
+          aria-pressed={roomDropOpen}
+        >
+          <SendIcon />
+        </Button>
+      </Hint>
       <Hint content={app.dark ? "切换到浅色" : "切换到深色"}>
         <Button
           variant="ghost"
